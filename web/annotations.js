@@ -235,7 +235,7 @@ actions.editNote = (el) => {
   const title = "Comment " + (index + 1);
   const details = note.version ? '<details id="prior-text"><summary>Previous versions</summary></details>' : "";
   if (closed()) {
-    show(title, `<p class="note-text">${attr(note.message)}</p>${details}<p>This review is read only.</p>`);
+    show(title, `<p class="note-text">${attr(note.message)}</p>${details}<p>This review is read only.</p>`, "replace");
   } else {
     form(
       "Edit comment " + (index + 1),
@@ -249,11 +249,15 @@ actions.editNote = (el) => {
           await api("comments/" + note.id, { message: text, version: note.version }, "PATCH");
           focusNote = note.id;
           await sync();
-          $("#note-" + note.id)?.scrollIntoView({ block: "nearest" });
           notify("Comment updated");
         }
-        if (fields.isConnected) actions.close();
+        if (fields.isConnected) {
+          actions.close();
+          $("#note-" + note.id)?.scrollIntoView({ block: "nearest" });
+        }
       },
+      "primary",
+      "replace",
     );
     $("#fields textarea").focus();
   }

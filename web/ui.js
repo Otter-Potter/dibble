@@ -187,7 +187,7 @@ actions.drawer = () => {
 actions.inbox = () => {
   show(
     "Review queue",
-    catalog.projects
+    (project ? [project] : catalog.projects)
       .map((p) => {
         const items = p.builds.filter((b) => !b.released && !b.archived);
         if (!items.length) return "";
@@ -209,7 +209,7 @@ actions.history = () =>
 const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
 const canShare = () => !build?.archived && !!build?.features.length && build.features.every(decided);
 function sidebar() {
-  const active = catalog.projects.flatMap(pendingReviews).length;
+  const active = project ? pendingReviews(project).length : 0;
   const progress = build?.features.filter(decided).length;
   return `<aside id="side"><div class="logoRow">${brand}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">

@@ -60,7 +60,7 @@ The optional Caddy service obtains the certificate and forwards traffic. Use onl
 
 ## Project dashboard
 
-After sign-in, select a project card to open its newest pending review, starting with the first undecided feature. If nothing is pending, the card opens the latest review or the empty project. Use **New review** or **Connect an agent** directly on a card. The dark orange queue count shows builds with a pending status. Select the Dibble logo or **Project dashboard** to return. Shared review links still open the specified build and feature.
+After sign-in, select a project card to open its newest pending review, starting with the first undecided feature. If nothing is pending, the card opens the latest review or the empty project. Use **New review** or **Connect an agent** directly on a card. The dashboard queue covers all projects. Inside a project, the queue and its pending count apply only to that project. Select the Dibble logo or **Project dashboard** to return. Shared review links still open the specified build and feature.
 
 ## First review
 
@@ -70,7 +70,7 @@ Select **New review** and supply the full commit SHA or SHA-256 digest of the bu
 
 Tap the screenshot to add a pin. Drag with the circle, rectangle, arrow or highlighter selected to draw. Save a note, then choose a decision. **Share review** flags the completed review for a connected agent. **Review history** records the decisions. After all features are approved and you independently verify a deployment, choose **Record release**.
 
-Tap a saved pin, a feedback number or **Edit** to revise the comment. The screenshot label still jumps to the mark. Saving keeps its number, location and resolution status. Reviewers can expand **Previous versions** to see earlier wording. Released and archived reviews are read-only. Agents get the latest wording. Already exported reports and GitHub issues remain unchanged.
+Tap a saved pin, a feedback number or **Edit** to revise the comment in the Feedback sidebar. The screenshot label still jumps to the mark. Saving keeps its number, location and resolution status. Reviewers can expand **Previous versions** to see earlier wording. Released and archived reviews are read-only. Agents get the latest wording. Already exported reports and GitHub issues remain unchanged.
 
 **Upgrading** Back up your existing volume first. Startup adds the `comment_edits` table automatically. Existing feedback starts at version zero. Previous versions contain private feedback and are included in review backups.
 
