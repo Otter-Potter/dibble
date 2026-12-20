@@ -1860,7 +1860,7 @@ body.sign {
 .receipt { font-size: 13px; color: var(--ink); font-weight: 600; }
 .receipt svg { color: var(--good); }
 @media (max-width: 1340px) {
-  .workspace:has(> #panel:not(.decision-panel)) > #work { display: none; }
+  .workspace:has(> #panel:not(.rail-panel)) > #work { display: none; }
 }
 @media (max-width: 780px) {
   .workspace:has(> #panel) > #work,
@@ -1868,19 +1868,19 @@ body.sign {
   .workspace > #panel { border: 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 }
 
-/* Keep the screenshot and unsaved feedback in place during a decision. */
-.workspace > #panel.decision-panel {
+/* Keep the screenshot and unsaved feedback in place while reviewing or sharing. */
+.workspace > #panel.rail-panel {
   display: flex;
   flex-direction: column;
 }
-#panel.decision-panel + #rail { display: none; }
-.decision-panel .panel-top { flex: none; }
-#panel.decision-panel #fields {
+#panel.rail-panel + #rail { display: none; }
+.rail-panel > * { flex: none; }
+#panel.rail-panel #fields {
   flex: none;
   width: 100%;
   margin-top: auto;
 }
-#panel.decision-panel .foot {
+#panel.rail-panel .foot {
   flex-direction: column-reverse;
   align-items: stretch;
   border: 0;
@@ -1888,11 +1888,11 @@ body.sign {
   margin-top: 12px;
 }
 @media (min-width: 781px) {
-  .workspace > #panel.decision-panel {
+  .workspace > #panel.rail-panel {
     flex: 0 0 var(--rail);
     padding: 0 20px 20px;
   }
 }
 @media (min-width: 781px) and (max-width: 1240px) {
-  .workspace > #panel.decision-panel { padding-inline: 15px; }
+  .workspace > #panel.rail-panel { padding-inline: 15px; }
 }

@@ -170,7 +170,7 @@ actions.decide = (el) => {
       notify(lab[val] + " · Saved");
     },
     val === "approved" ? "accept" : val === "rejected" ? "reject" : "primary",
-    "decision",
+    "replace",
   );
 };
 actions.buildInfo = () => {
@@ -197,7 +197,7 @@ actions.released = () =>
 actions.handoff = async () => {
   if (!canShare()) return;
   const path = "builds/" + build.id + "/share";
-  show("Share review", '<p role="status">Checking connected agents…</p>', "beside");
+  show("Share review", '<p role="status">Checking connected agents…</p>', "replace");
   const status = $("#panel [role=status]");
   try {
     const review = await api(path);
@@ -226,7 +226,7 @@ function renderShare(review, path) {
     </div>
     ${recipients ? `${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
       `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
-    <div class="error" role="alert"></div>`, "beside");
+    <div class="error" role="alert"></div>`, "replace");
   actions.shareAgent = async (button) => {
     button.disabled = true;
     try {

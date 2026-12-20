@@ -110,9 +110,9 @@ function show(title, html, placement = "sidebar") {
     panelTrigger?.setAttribute("aria-expanded", "true");
   }
   document.body.classList.remove("drawer", "enlarged");
-  panel.classList.toggle("decision-panel", placement === "decision");
+  panel.classList.toggle("rail-panel", placement === "replace");
   if (placement !== "sidebar" && $("#rail")) {
-    if (placement !== "decision") document.body.classList.remove("feedback");
+    if (placement !== "replace") document.body.classList.remove("feedback");
     $("#rail").before(panel);
   } else $("#app > main").before(panel);
   panel.innerHTML = `<div class="row panel-top"><h2 id="panel-title" tabindex="-1">${attr(title)}</h2>${btn("close", "x", "", "plain", "Close")}</div>${html}`;
@@ -295,7 +295,7 @@ function moveFeature(dir) {
 actions.next = () => moveFeature(1);
 actions.previous = () => moveFeature(-1);
 actions.feedback = () => {
-  if (panel.isConnected && panel.classList.contains("decision-panel")) actions.close();
+  if (panel.isConnected && panel.classList.contains("rail-panel")) actions.close();
   document.body.classList.add("feedback");
 };
 actions.doneFeedback = () => document.body.classList.remove("feedback");
