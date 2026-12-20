@@ -1,13 +1,22 @@
 "use strict";
-const project = document.querySelector("#project");
+const all = document.querySelector("#all-projects");
+const list = document.querySelector("#project-list");
+function updateScope() {
+  list.hidden = all.checked;
+  message.textContent = "";
+}
+document.querySelectorAll('[name="scope"]').forEach(input => input.onchange = updateScope);
 const message = document.querySelector("#error");
+list.onchange = updateScope;
 const allow = document.querySelector("#allow");
 const deny = document.querySelector("#deny");
 const submit = document.querySelector("#submit");
+updateScope();
 async function respond(permission) {
-  if (permission !== "deny" && !project.value) {
-    message.textContent = "Choose the project to connect.";
-    project.focus();
+  const projects = all.checked ? [] : [...list.querySelectorAll(":checked")].map(el => el.value);
+  if (permission !== "deny" && !all.checked && !projects.length) {
+    message.textContent = "Choose at least one project.";
+    list.querySelector("input")?.focus();
     return;
   }
   allow.disabled = deny.disabled = true;
@@ -17,7 +26,8 @@ async function respond(permission) {
       headers: { "X-Review": "1", "Content-Type": "application/json" },
       body: JSON.stringify({
         ticket: new URLSearchParams(location.search).get("ticket"),
-        project: project.value,
+        projects,
+        all_projects: all.checked,
         permission,
       }),
     });

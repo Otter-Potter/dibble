@@ -44,7 +44,8 @@ function dashboard() {
     <div class="dash-wrap dash-content">
       ${projects.length ? `<div class="row wrap dash-title">
         <div><h1>Projects</h1><p>Choose a project to review its latest work.</p></div>
-        ${btn("newProject", "plus", "Add project", "primary")}
+        <div class="row wrap agent-actions">${catalog.cloud ? "" : agentLink("btn outline")}
+          ${btn("newProject", "plus", "Add project", "primary")}</div>
       </div>
       ${projects.length > 6 ? '<input type="search" id="search-projects" placeholder="Find a project" aria-label="Find a project">' : ""}
       <div class="project-grid">${projects.map(projectCard).join("")}</div>
@@ -53,6 +54,7 @@ function dashboard() {
         ${icon("layers", 44)}<h1>Add your first project</h1>
         <p>${catalog.githubPicker ? "Choose a GitHub repository or enter a project manually." : "Start with a project name and add a test link or screenshots."} You can connect an agent after setup.</p>
         ${btn("newProject", "plus", "Add project", "primary")}
+        ${catalog.cloud ? "" : agentLink("btn plain")}
       </section>`}
     </div></main>`;
   const search = $("#search-projects");

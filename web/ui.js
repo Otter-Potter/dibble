@@ -169,6 +169,7 @@ function sidebar() {
     }
     </div><footer>${btn("newProject", "folder-plus", "Add project", "plain left")}
       ${btn("connect", "terminal", "Connect an agent", "plain left")}
+      ${catalog.cloud ? "" : agentLink("plain left btn")}
       ${catalog.cloud ? "" : btn("logout", "log-out", "Sign out", "plain left")}
     </footer></aside><button class="scrim" aria-label="Close navigation" data-do="drawer"></button>`;
 }
@@ -262,6 +263,7 @@ async function sync() {
 }
 async function loadReview() {
   catalog = await api("projects");
+  if (query.has("agents") && !catalog.cloud) return agentSettings();
   if (!query.has("project") && !query.has("build") && !query.has("setup")) return dashboard();
   const bid = +query.get("build");
   project =
