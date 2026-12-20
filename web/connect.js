@@ -49,7 +49,7 @@ python3 review.py feedback${build ? " --build " + build.id : ""}</pre>
     ${catalog.cloud ? "" : other}
     <details><summary>What can an agent do?</summary>
     <p>An agent can read the connected project’s reviews and screenshots. You can also let it submit builds. Only you and other reviewers can approve, reject or record a release.</p>
-    <p>To pick up new feedback, ask your agent to check your reviews. For chats without tools, use Share review → Copy feedback.</p></details>
+    <p>To pick up new feedback, ask your agent to check your reviews. Use Share review to flag a completed review for a connected agent.</p></details>
     ${catalog.cloud ? `<a class="source-link" href="/source/">${icon("code-xml")} Download Dibble source</a>` : ""}</div>`,
   );
   const picker = $("#agent-type");

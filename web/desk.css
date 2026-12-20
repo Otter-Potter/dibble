@@ -13,7 +13,7 @@
   --dots: #dfcec1;
   --selected: #a52e25;
   --secondary: #645354;
-  --positive: #e3f7ec;
+  --positive: #dcf6f2;
   --negative: #ffedf2;
   --change-text: #b34b17;
   --change-bg: #ffede0;
@@ -30,7 +30,7 @@
   --coral: #ff8473;
   --yellow: #ffda69;
   --dim: #ffe6de;
-  --good: #097855;
+  --good: #007970;
   --bad: #bb3649;
   --rail: 315px;
   --side: 238px;
@@ -46,30 +46,30 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --ink: #fff4ee;
-  --muted: #c9b7b4;
-  --stroke: #493c41;
-  --bg: #191619;
+  --ink: #f5f5f5;
+  --muted: #bdbdbd;
+  --stroke: #414141;
+  --bg: #151515;
   --accent: #ff9a86;
-  --dim: #512e2a;
-  --good: #73dfaf;
+  --dim: #363636;
+  --good: #63dacb;
   --bad: #ff99ad;
-  --surface: #251f24;
-  --sidebar: #211c20;
-  --hover: #403034;
-  --current: #48302f;
-  --canvas: #181519;
-  --dots: #443b41;
+  --surface: #202020;
+  --sidebar: #1a1a1a;
+  --hover: #2c2c2c;
+  --current: #343434;
+  --canvas: #141414;
+  --dots: #383838;
   --selected: #ffb3a3;
-  --secondary: #dccac6;
-  --positive: #193f34;
+  --secondary: #dadada;
+  --positive: #143d39;
   --negative: #492532;
   --change-text: #ffb78a;
   --change-bg: #503127;
   --highlight: #463719;
-  --subtle: #322a30;
-  --toolbar: #3d3034;
-  --disabled: #332f32;
+  --subtle: #292929;
+  --toolbar: #323232;
+  --disabled: #303030;
   --danger-hover: #482732;
 }
 * {
@@ -207,11 +207,13 @@ button.primary, .btn.primary {
 }
 button.primary:hover, .btn.primary:hover { background: #ff7360; }
 button.accept {
-  background: #067754;
+  background: var(--good);
 }
 button.accept:hover {
-  background: #0d7152;
+  background: #006760;
 }
+[data-theme="dark"] button.accept { color: #092521; }
+[data-theme="dark"] button.accept:hover { background: #83e6d9; }
 button.reject {
   background: #bb3649;
 }
@@ -1831,4 +1833,36 @@ body.sign {
   border-radius: 9px;
   color: #371916;
   background: var(--coral);
+}
+
+/* Review context sits directly beside the feedback rail. */
+.workspace > #panel {
+  border-left: 1px solid var(--stroke);
+  border-right: 0;
+  min-width: 0;
+}
+.share-summary, .recipient {
+  padding: 14px;
+  background: var(--sidebar);
+  border: 1px solid var(--stroke);
+  border-radius: 14px;
+  margin-bottom: 14px;
+}
+.share-summary .row {
+  justify-content: space-between;
+  padding-top: 12px;
+  font-size: 13px;
+}
+.share-summary .badge { flex: none; }
+.recipient .row { justify-content: flex-start; gap: 8px; }
+.recipient small { display: block; margin: 5px 0 14px; }
+.recipient button { white-space: normal; height: auto; min-height: 40px; }
+.receipt { font-size: 13px; color: var(--ink); font-weight: 600; }
+.receipt svg { color: var(--good); }
+@media (max-width: 1340px) {
+  .workspace:has(> #panel) > #work { display: none; }
+}
+@media (max-width: 780px) {
+  .workspace:has(> #panel) > .mobileDock { display: none; }
+  .workspace > #panel { border: 0; padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
 }

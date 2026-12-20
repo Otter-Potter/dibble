@@ -219,7 +219,7 @@ class Browser(unittest.TestCase):
             picker.select_option("chat")
             self.assertEqual(p.locator(".downloads a").count(), 0)
             p.locator("[data-do=copySetup]").tap()
-            self.assertIn("Copy feedback", p.evaluate("window.copied"))
+            self.assertIn("list_projects", p.evaluate("window.copied"))
             p.locator("#panel [data-do=close]").tap()
             self.assertFalse(p.locator("#panel").is_visible())
             p.close()
@@ -232,6 +232,9 @@ class Browser(unittest.TestCase):
             page.locator(".project-open").click()
             page.locator("#paper img").wait_for()
             self.assertEqual(page.locator("html").get_attribute("data-theme"), "dark")
+            for prop in ("--surface", "--sidebar", "--canvas", "--bg", "--toolbar"):
+                shade = page.evaluate("p => getComputedStyle(document.documentElement).getPropertyValue(p).trim()", prop)
+                self.assertEqual(len({shade[1:3], shade[3:5], shade[5:7]}), 1)
             for action, title in [("inbox", "Review queue"), ("history", "Build history"), ("newBuild", "New review")]:
                 if width == 320:
                     page.locator("header [data-do=drawer]").click()
@@ -241,7 +244,11 @@ class Browser(unittest.TestCase):
                 panel = page.locator("#panel")
                 self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
                 if width > 1040:
-                    self.assertEqual(panel.bounding_box()["x"], page.locator("#side").bounding_box()["width"])
+                    box = panel.bounding_box()
+                    if action == "history":
+                        self.assertAlmostEqual(box["x"] + box["width"], page.locator("#rail").bounding_box()["x"])
+                    else:
+                        self.assertEqual(box["x"], page.locator("#side").bounding_box()["width"])
                 if action == "newBuild":
                     panel.locator("input[name=title]").fill("Sample")
                 else:
@@ -389,15 +396,15 @@ class Browser(unittest.TestCase):
         p.locator("[data-do=next]").click()
         decide("changes")
         self.assertTrue(share.is_enabled())
-        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")
+        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(0, 121, 112)")
         self.assertIn("2 / 2", p.locator("#side .caps").inner_text())
         decide("approved")
         self.assertTrue(share.is_enabled())
         decide("rejected")
         self.assertTrue(share.is_enabled())
-        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")
+        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(0, 121, 112)")
         share.click()
-        p.locator(".report").wait_for()
+        p.get_by_text("No agent is connected to this project yet.").wait_for()
         p.keyboard.press("Escape")
         p.set_viewport_size({"width": 390, "height": 844})
         p.locator(".mobileDock [data-do=decide]").tap()
@@ -407,28 +414,30 @@ class Browser(unittest.TestCase):
         self.assertTrue(share.is_disabled())
         self.assertFalse(self.errors)
 
-    def test_share_to_pull_request(self):
+    def test_share_to_connected_agent(self):
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO agent_clients VALUES ('demo','{}',?)", (now(),))
+            db.execute("""INSERT INTO agent_connections
+                (project,client,label,callback,publish,created,access,expiry,refresh_expiry)
+                VALUES ('demo','demo','Codex','client.example',0,?,'fake',?,?)""",
+                       (now(), now()+600, now()+600))
         for fid in (1, 2):
             self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
-                           json={"status": "approved", "revision": "e"*40}).raise_for_status()
-        p = self.page(390)
-        p.locator(".share").tap()
-        repo = dict(private=True, full_name="example/demo")
-        pr = dict(number=3, title="First", state="open", head=dict(sha="e"*40), base=dict(repo=repo))
-        with patch("desk.httpx.Client") as api:
-            c = api.return_value.__enter__.return_value
-            c.get.return_value.raise_for_status.return_value.json.side_effect = [
-                repo, [pr, dict(pr, number=4)], repo, pr
-            ]
-            c.post.return_value.raise_for_status.return_value.json.return_value = {"id": 42}
-            p.locator("[data-do=pullTargets]").tap()
-            select = p.locator("select[name=number]")
-            self.assertEqual(select.input_value(), "")
-            select.select_option("3")
-            self.assertFalse(c.post.called)
-            p.get_by_role("button", name="Submit to PR").tap()
-            p.locator('a[href$="pull/3#issuecomment-42"]').wait_for()
-            self.assertEqual(c.post.call_count, 1)
+                           json={"status": "changes", "message": "Check spacing", "revision": "e"*40}).raise_for_status()
+        p = self.page(1440)
+        for selector in ("#rail [data-do=buildInfo]", ".share"):
+            p.locator(selector).first.click()
+            panel = p.locator("#panel")
+            box = panel.bounding_box()
+            self.assertAlmostEqual(box["x"] + box["width"], p.locator("#rail").bounding_box()["x"])
+            p.keyboard.press("Escape")
+        p.set_viewport_size({"width": 390, "height": 844})
+        p.locator(".share").click()
+        p.get_by_role("button", name="Share with Codex").click()
+        p.locator(".receipt").wait_for()
+        self.assertNotIn("GitHub", p.locator("#panel").inner_text())
+        self.assertNotIn("Copy", p.locator("#panel").inner_text())
+        self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
         self.assertFalse(self.errors)
 
     def test_mobile_rectangle(self):

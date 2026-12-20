@@ -102,7 +102,7 @@ actions.theme = (button) => {
   button.outerHTML = themeButton(!!button.closest(".dashboard"));
   $('[data-do="theme"]').focus();
 };
-function show(title, html) {
+function show(title, html, besideFeedback = false) {
   const trigger = document.activeElement;
   if (!panel.contains(trigger)) {
     panelTrigger?.removeAttribute("aria-expanded");
@@ -110,7 +110,10 @@ function show(title, html) {
     panelTrigger?.setAttribute("aria-expanded", "true");
   }
   document.body.classList.remove("drawer", "enlarged");
-  $("#app > main").before(panel);
+  if (besideFeedback && $("#rail")) {
+    document.body.classList.remove("feedback");
+    $("#rail").before(panel);
+  } else $("#app > main").before(panel);
   panel.innerHTML = `<div class="row panel-top"><h2 id="panel-title" tabindex="-1">${attr(title)}</h2>${btn("close", "x", "", "plain", "Close")}</div>${html}`;
   panel.scrollTop = 0;
   $("#panel-title").focus({preventScroll: true});
@@ -201,9 +204,10 @@ actions.history = () =>
           `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}><span>${attr(b.title)}<small>${attr(b.version)} · ${dateLabel(b.created)} · ${b.revision.slice(0, 8)}</small></span>${badge(b.status)}</a>`,
       )
       .join("") || "<p>No reviews yet.</p>",
+    true,
   );
 const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
-const canShare = () => !!build?.features.length && build.features.every(decided);
+const canShare = () => !build?.archived && !!build?.features.length && build.features.every(decided);
 function sidebar() {
   const active = catalog.projects.flatMap(pendingReviews).length;
   const progress = build?.features.filter(decided).length;

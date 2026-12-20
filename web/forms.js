@@ -180,6 +180,7 @@ actions.buildInfo = () => {
     ${build.features.map((f) => `<div class="history"><h3>${attr(f.title)}</h3>${f.decisions.map((d) => `<div class="row">${badge(d.status)} <small>${dateLabel(d.created)}</small></div><p>${attr(d.message)}</p>`).join("") || "<p>No decisions recorded.</p>"}</div>`).join("")}
     <div class="row foot">${!closed() && feature.status !== "pending" ? btn("decide", "rotate-ccw", "Reopen feature", "outline", "", "data-value=pending") : ""}
     ${build.status === "approved" ? btn("released", "rocket", "Record release", "primary") : ""}</div>`,
+    true,
   );
 };
 actions.released = () =>
@@ -194,63 +195,50 @@ actions.released = () =>
   );
 actions.handoff = async () => {
   if (!canShare()) return;
-  await sync();
-  if (!canShare()) return notify("Record a decision for every feature before sharing.");
-  const pull = project.repo && !build.archived && build.revision.length === 40;
-  show(
-    "Share review",
-    `<p>Comments and decisions are saved. Your agent can read them when you ask it to check this review.</p>
-    ${pull && !catalog.github ? "<p>PR submission requires a GitHub export token on the Dibble server.</p>" : ""}
-    <div class="row wrap">${pull && catalog.github ? btn("pullTargets", "git-branch", "Share to pull request", "accept") : ""}
-    ${btn("copyReport", "copy", "Copy feedback", pull && catalog.github ? "outline" : "primary")}${btn("link", "link", "Copy private link", "outline")}</div>
-    <div class="error" id="pullError" role="alert"></div>
-    <pre class="report">${attr(build.report)}</pre>
-    ${build.github ? `<a class="btn outline" rel="noopener noreferrer" target="_blank" href="${attr(build.github)}">View GitHub issue ${icon("external-link")}</a>` : catalog.github && project.repo && !build.archived ? btn("github", "git-branch", "Create private GitHub issue", "outline") : ""}
-    <div class="foot">${btn("connect", "terminal", "Connect an agent", "plain")}</div>`,
-  );
-};
-actions.link = () => copy(location.origin + "/review/?build=" + build.id + "&feature=" + feature.id);
-actions.copyReport = () => copy(build.report);
-actions.github = () =>
-  form(
-    "Share with GitHub",
-    `<p>Post this review’s text and private links to <b>${attr(project.repo)}</b>? Repository members can read the issue. Images stay in Dibble.</p>`,
-    "Create issue",
-    async () => {
-      await api("builds/" + build.id + "/github", { revision: build.revision });
-      await actions.handoff();
-    },
-  );
-
-actions.pullTargets = async () => {
-  const path = "builds/" + build.id + "/pulls";
-  const error = $("#pullError");
-  error.textContent = "Checking open pull requests…";
-  let result;
+  const path = "builds/" + build.id + "/share";
+  show("Share review", '<p role="status">Checking connected agents…</p>', true);
+  const status = $("#panel [role=status]");
   try {
-    result = await api(path);
+    const review = await api(path);
+    if (status.isConnected) renderShare(review, path);
   } catch (err) {
-    error.textContent = err.message;
-    return;
+    if (status.isConnected) status.textContent = err.message;
   }
-  if (!panel.isConnected || !error.isConnected) return;
-  const { repo, targets, snapshot, text } = result;
-  if (!targets.length) {
-    error.textContent = "No open PR in " + repo + " has this exact commit at its head.";
-    return;
-  }
-  const options = targets.map(p => `<option value="${p.number}">#${p.number} · ${attr(p.title)}</option>`).join("");
-  form(
-    "Submit review to GitHub",
-    `<label>Pull request in ${attr(repo)}
-      <select name="number" required>${targets.length > 1 ? '<option value="">Choose a pull request</option>' : ""}${options}</select></label>
-      <p>Everyone with repository access, including connected agents, can read this comment. Screenshots stay in Dibble. Posting won’t start an agent.</p>
-      <pre class="report">${attr(text)}</pre>`,
-    "Submit to PR",
-    async ({ number }) => {
-      const { url } = await api(path + "/" + number + "/" + snapshot, {});
-      show("Review submitted", `<a class="btn outline" target="_blank" rel="noopener noreferrer" href="${attr(url)}">View comment on ${attr(repo)} #${number} ${icon("external-link")}</a>`);
-    },
-    "accept",
-  );
 };
+
+function renderShare(review, path) {
+  const recipients = review.agents.map(agent => {
+    const time = agent.fetched_at || agent.shared_at;
+    const receipt = time ? (agent.fetched_at ? "Retrieved" : "Shared") + " · " +
+      new Date(time * 1000).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"}) : "";
+    return `<div class="recipient">
+      <div class="row">${icon("terminal")}<strong><bdi>${attr(agent.label)}</bdi></strong></div>
+      <small>${attr(agent.callback)} · Connected ${dateLabel(agent.created)}</small>
+      ${receipt ? `<div class="row receipt" role="status">${icon("check")}${attr(receipt)}</div>` :
+        btn("shareAgent", "send", "Share with " + agent.label, "accept full", "", 'data-id="' + agent.id + '"')}
+    </div>`;
+  }).join("");
+  show("Share review", `
+    <div class="share-summary">
+      <strong>${attr(review.version)}</strong> · <code>${attr(review.revision.slice(0, 8))}</code>
+      ${review.features.map(f => `<div class="row"><span>${attr(f.title)}</span>${badge(f.status)}</div>`).join("")}
+    </div>
+    <h3>Connected agents</h3>
+    ${recipients ? `<p>Share decisions, comments and marked screenshots privately in Dibble. Ask your agent to check this review in its chat.</p>
+      ${recipients}<p>Editing feedback clears the shared status. Share again after changes.</p>` :
+      `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
+    <div class="error" role="alert"></div>
+    ${catalog.cloud ? "" : agentLink("btn plain full")}`, true);
+  actions.shareAgent = async (button) => {
+    button.disabled = true;
+    try {
+      const result = await api(path + "/" + button.dataset.id + "/" + review.snapshot, {});
+      if (button.isConnected) renderShare(result, path);
+    } catch (err) {
+      if (button.isConnected) {
+        $("#panel [role=alert]").textContent = err.message;
+        button.disabled = false;
+      }
+    }
+  };
+}

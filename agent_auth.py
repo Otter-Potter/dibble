@@ -325,6 +325,7 @@ class Provider:
                     expires_at=row["expiry"],
                     subject=row["project"],
                     claims={
+                        "connection": row["id"],
                         "submit": bool(row["publish"]),
                         "all_projects": bool(row["all_projects"]),
                         "extras": row["extras"].split(",") if row["extras"] else [],
