@@ -1,9 +1,10 @@
 "use strict";
-function form(title, body, submit, save, accent = "primary") {
+function form(title, body, submit, save, accent = "primary", placement = "sidebar") {
   show(
     title,
     `<form id="fields">${body}<p class="error" role="alert"></p><div class="row foot">
     ${btn("close", null, "Cancel", "plain")}<button class="${accent}" type="submit">${attr(submit)}</button></div></form>`,
+    placement,
   );
   $("#fields").onsubmit = async (e) => {
     e.preventDefault();
@@ -159,8 +160,7 @@ actions.decide = (el) => {
     options[val] + " feature",
     `<h3>${attr(feature.title)}</h3>
    <p>${attr(build.version)} · ${build.revision.slice(0, 8)} · ${open} open comment${open === 1 ? "" : "s"}</p>
-   <label>Decision note <textarea name="message" maxlength="6000" rows="4" placeholder="${val === "approved" ? "Optional note" : "What should change?"}"></textarea></label>
-   <p>Your agent can read this decision the next time it checks. Deployment stays separate.</p>`,
+   <label>Decision note <textarea name="message" maxlength="6000" rows="4" placeholder="${val === "approved" ? "Optional note" : "What should change?"}"></textarea></label>`,
     options[val],
     async (data) => {
       await api("features/" + fid + "/decision", { ...data, status: val, revision: build.revision });
@@ -170,6 +170,7 @@ actions.decide = (el) => {
       notify(lab[val] + " · Saved");
     },
     val === "approved" ? "accept" : val === "rejected" ? "reject" : "primary",
+    "decision",
   );
 };
 actions.buildInfo = () => {
@@ -180,7 +181,7 @@ actions.buildInfo = () => {
     ${build.features.map((f) => `<div class="history"><h3>${attr(f.title)}</h3>${f.decisions.map((d) => `<div class="row">${badge(d.status)} <small>${dateLabel(d.created)}</small></div><p>${attr(d.message)}</p>`).join("") || "<p>No decisions recorded.</p>"}</div>`).join("")}
     <div class="row foot">${!closed() && feature.status !== "pending" ? btn("decide", "rotate-ccw", "Reopen feature", "outline", "", "data-value=pending") : ""}
     ${build.status === "approved" ? btn("released", "rocket", "Record release", "primary") : ""}</div>`,
-    true,
+    "beside",
   );
 };
 actions.released = () =>
@@ -196,7 +197,7 @@ actions.released = () =>
 actions.handoff = async () => {
   if (!canShare()) return;
   const path = "builds/" + build.id + "/share";
-  show("Share review", '<p role="status">Checking connected agents…</p>', true);
+  show("Share review", '<p role="status">Checking connected agents…</p>', "beside");
   const status = $("#panel [role=status]");
   try {
     const review = await api(path);
@@ -228,7 +229,7 @@ function renderShare(review, path) {
       ${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
       `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
     <div class="error" role="alert"></div>
-    ${catalog.cloud ? "" : agentLink("btn plain full")}`, true);
+    ${catalog.cloud ? "" : agentLink("btn plain full")}`, "beside");
   actions.shareAgent = async (button) => {
     button.disabled = true;
     try {

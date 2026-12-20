@@ -376,6 +376,31 @@ class Browser(unittest.TestCase):
             page.close()
         self.assertFalse(self.errors)
 
+    def test_decisions_replace_feedback(self):
+        p = self.page(1440)
+        p.locator("#comment").fill("Keep this draft")
+        for width, status in [(1440, "approved"), (1200, "changes"), (810, "rejected"), (390, "approved")]:
+            p.set_viewport_size({"width": width, "height": 844})
+            if width < 781:
+                p.locator(".mobileDock [data-do=feedback]").click()
+            rail = p.locator("#rail")
+            box = rail.bounding_box()
+            work = p.locator("#work").bounding_box()
+            rail.locator(f"[data-value={status}]").click()
+            self.assertFalse(rail.is_visible())
+            panel = p.locator("#panel")
+            if width >= 781:
+                self.assertEqual(panel.bounding_box(), box)
+                self.assertEqual(p.locator("#work").bounding_box(), work)
+            self.assertTrue(panel.evaluate("el=>el.scrollWidth<=el.clientWidth"))
+            self.assertTrue(panel.evaluate("""el => Math.abs(el.getBoundingClientRect().bottom -
+                el.querySelector(".foot").getBoundingClientRect().bottom -
+                parseFloat(getComputedStyle(el).paddingBottom)) < 2"""))
+            p.get_by_role("button", name="Cancel").click()
+            self.assertTrue(rail.is_visible())
+            self.assertEqual(p.locator("#comment").input_value(), "Keep this draft")
+        self.assertFalse(self.errors)
+
     def test_share_requires_a_decision_for_every_feature(self):
         p = self.page(1440)
         share = p.get_by_role("button", name="Share review", exact=True)
