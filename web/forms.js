@@ -157,7 +157,7 @@ actions.decide = (el) => {
   const fid = feature.id;
   const open = feature.comments.filter((c) => !c.resolved).length;
   form(
-    options[val] + " feature",
+    val === "changes" ? options[val] : options[val] + " feature",
     `<h3>${attr(feature.title)}</h3>
    <p>${attr(build.version)} · ${build.revision.slice(0, 8)} · ${open} open comment${open === 1 ? "" : "s"}</p>
    <label>Decision note <textarea name="message" maxlength="6000" rows="4" placeholder="${val === "approved" ? "Optional note" : "What should change?"}"></textarea></label>`,
