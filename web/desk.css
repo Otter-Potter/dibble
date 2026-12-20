@@ -115,6 +115,11 @@ button:disabled {
   opacity: 0.58;
   cursor: wait;
 }
+button.share:disabled {
+  cursor: not-allowed;
+  background: #f5f3f2;
+  box-shadow: none;
+}
 button.plain {
   background: transparent;
   color: #645354;

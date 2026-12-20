@@ -52,3 +52,8 @@ CREATE TABLE IF NOT EXISTS agent_connections (
     expiry INTEGER NOT NULL, refresh_expiry INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS connections_by_project ON agent_connections(project);
+
+CREATE TABLE IF NOT EXISTS pr_exports (
+    build INTEGER NOT NULL REFERENCES builds(id), repo TEXT NOT NULL, number INTEGER NOT NULL,
+    snapshot TEXT NOT NULL, comment INTEGER NOT NULL, PRIMARY KEY(build, repo, number)
+);

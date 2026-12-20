@@ -6,6 +6,7 @@ import sqlite3
 import unittest
 from base64 import b64encode
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -28,6 +29,7 @@ class Browser(unittest.TestCase):
             "REVIEW_URL": URL,
             "GITHUB_CLIENT_ID": "test", "GITHUB_CLIENT_SECRET": "test", "GITHUB_OWNERS": "2",
             "GOOGLE_CLIENT_ID": "test", "GOOGLE_CLIENT_SECRET": "test", "GOOGLE_OWNERS": "a@example.org",
+            "REVIEW_GITHUB_TOKEN": "fake",
             "DISCORD_OWNERS": "1",
             "DISCORD_CLIENT_ID": "unit",
             "DISCORD_CLIENT_SECRET": "test",
@@ -41,7 +43,7 @@ class Browser(unittest.TestCase):
         self.http.cookies.set(COOKIE, "browser-test")
         headers = {"X-Review": "1"}
         self.http.post(
-            "/desk/projects", json={"slug": "demo", "name": "Demo"}, headers=headers
+            "/desk/projects", json={"slug": "demo", "name": "Demo", "repo": "example/demo"}, headers=headers
         ).raise_for_status()
         images = []
         for label, size in [("Mobile", (390, 1250)), ("Desktop", (1440, 900))]:
@@ -140,6 +142,12 @@ class Browser(unittest.TestCase):
         p.locator(".shape").first.wait_for()
         self.assertEqual(p.locator(".shape").count(), 4)
         self.assertEqual(p.locator('.shape rect[fill="none"]').count(), 1)
+        p.locator("[data-tool=arrow]").click()
+        p.locator("[data-do=image]").first.click()
+        self.assertEqual(p.locator("[data-tool=arrow]").get_attribute("aria-pressed"), "true")
+        p.locator("[data-do=next]").click()
+        p.locator("[data-do=previous]").click()
+        self.assertEqual(p.locator("[data-tool=arrow]").get_attribute("aria-pressed"), "true")
         self.assertFalse(self.errors)
         self.assertEqual(self.http.get("/desk/builds/1").json()["status"], "changes")
 
@@ -266,6 +274,60 @@ class Browser(unittest.TestCase):
             page.close()
         self.assertFalse(self.errors)
 
+    def test_share_requires_final_decisions(self):
+        p = self.page(1440)
+        share = p.get_by_role("button", name="Share review", exact=True)
+
+        def decide(status):
+            p.locator(f".decision [data-value={status}]").click()
+            p.locator("#fields textarea").fill("Review decision")
+            p.locator("#fields button[type=submit]").click()
+            p.locator("#modal").wait_for(state="hidden")
+
+        self.assertTrue(share.is_disabled())
+        decide("approved")
+        self.assertTrue(share.is_disabled())
+        p.locator("[data-do=next]").click()
+        decide("changes")
+        self.assertTrue(share.is_disabled())
+        decide("rejected")
+        self.assertTrue(share.is_enabled())
+        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")
+        share.click()
+        p.locator(".report").wait_for()
+        p.keyboard.press("Escape")
+        p.set_viewport_size({"width": 390, "height": 844})
+        p.locator(".mobileDock [data-do=decide]").tap()
+        p.locator("#modal [data-value=pending]").tap()
+        p.locator("#fields button[type=submit]").tap()
+        p.locator("#modal").wait_for(state="hidden")
+        self.assertTrue(share.is_disabled())
+        self.assertFalse(self.errors)
+
+    def test_share_to_pull_request(self):
+        for fid in (1, 2):
+            self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
+                           json={"status": "approved", "revision": "e"*40}).raise_for_status()
+        p = self.page(390)
+        p.locator(".share").tap()
+        repo = dict(private=True, full_name="example/demo")
+        pr = dict(number=3, title="First", state="open", head=dict(sha="e"*40), base=dict(repo=repo))
+        with patch("desk.httpx.Client") as api:
+            c = api.return_value.__enter__.return_value
+            c.get.return_value.raise_for_status.return_value.json.side_effect = [
+                repo, [pr, dict(pr, number=4)], repo, pr
+            ]
+            c.post.return_value.raise_for_status.return_value.json.return_value = {"id": 42}
+            p.locator("[data-do=pullTargets]").tap()
+            select = p.locator("select[name=number]")
+            self.assertEqual(select.input_value(), "")
+            select.select_option("3")
+            self.assertFalse(c.post.called)
+            p.get_by_role("button", name="Submit to PR").tap()
+            p.locator('a[href$="pull/3#issuecomment-42"]').wait_for()
+            self.assertEqual(c.post.call_count, 1)
+        self.assertFalse(self.errors)
+
     def test_mobile_rectangle(self):
         p = self.page(320)
         p.get_by_role("button", name="Rectangle", exact=True).tap()
@@ -284,7 +346,9 @@ class Browser(unittest.TestCase):
         p.locator(".send").tap()
         p.locator(".note").wait_for()
         p.locator("[data-do=doneFeedback]").tap()
+        self.assertEqual(p.locator("[data-tool=rectangle]").get_attribute("aria-pressed"), "true")
         p.reload()
+        self.assertEqual(p.locator("[data-tool=rectangle]").get_attribute("aria-pressed"), "true")
         rect = p.locator('.shape rect[fill="none"]')
         rect.wait_for()
         self.assertGreater(float(rect.get_attribute("width")), 0)

@@ -57,7 +57,6 @@ let catalog,
   image,
   oldImage,
   before = false,
-  tool = "pin",
   zoom = 1,
   mark = null,
   focusNote = null;
@@ -150,9 +149,11 @@ actions.history = () =>
       )
       .join("") || "<p>No reviews yet.</p>",
   );
+const decided = (f) => f.status === "approved" || f.status === "rejected";
+const canShare = () => !!build?.features.length && build.features.every(decided);
 function sidebar() {
   const active = catalog.projects.flatMap(pendingReviews).length;
-  const progress = build?.features.filter((f) => f.status === "approved").length;
+  const progress = build?.features.filter(decided).length;
   return `<aside id="side"><div class="logoRow">${brand}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">
     <a class="plain left btn" href="/review/">${icon("layers")}Project dashboard</a>
@@ -172,13 +173,15 @@ function sidebar() {
     </footer></aside><button class="scrim" aria-label="Close navigation" data-do="drawer"></button>`;
 }
 function header() {
+  const ready = canShare();
   return `<header><div class="row titleRow">${btn("drawer", "menu", "", "plain narrow", "Open projects and features")}
     <button class="plain crumb" data-do="projects">${attr(project?.name || "Projects")}</button>
     ${build ? `<span class="slash">/</span><button class="plain version" data-do="history">${attr(build.version)}${icon("chevron-down", 15)}</button>` : ""}</div>
     ${
       build
         ? `<div class="row headRight"><span class="wide">${badge(build.archived ? "archive" : build.status)}</span>
-    ${btn("handoff", "send", "Share review", "outline share", "Share review")}
+    ${btn("handoff", "send", "Share review", ready ? "accept share" : "outline share",
+      "Share review", ready ? "" : 'disabled aria-description="Approve or reject every feature to share this review."')}
     ${feature.target ? `<a class="btn primary" href="${attr(feature.target)}" target="_blank" rel="noopener noreferrer">Open test ${icon("external-link", 15)}</a>` : ""}</div>`
         : ""
     }</header>`;
@@ -215,7 +218,6 @@ function choose(f, initial = false) {
     f.images.find((i) => i.id === note?.image) ||
     f.images.find((i) => !i.prior && i.label.toLowerCase() === (innerWidth < 720 ? "mobile" : "desktop")) ||
     f.images.find((i) => !i.prior);
-  tool = "pin";
   before = false;
   mark = null;
   zoom = 1;

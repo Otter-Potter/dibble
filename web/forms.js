@@ -193,11 +193,17 @@ actions.released = () =>
     },
   );
 actions.handoff = async () => {
-  build = await api("builds/" + build.id);
+  if (!canShare()) return;
+  await sync();
+  if (!canShare()) return notify("Approve or reject every feature before sharing.");
+  const pull = project.repo && !build.archived && build.revision.length === 40;
   show(
     "Share review",
     `<p>Comments and decisions are saved. Your agent can read them when you ask it to check this review.</p>
-    <div class="row wrap">${btn("copyReport", "copy", "Copy feedback", "primary")}${btn("link", "link", "Copy private link", "outline")}</div>
+    ${pull && !catalog.github ? "<p>PR submission requires a GitHub export token on the Dibble server.</p>" : ""}
+    <div class="row wrap">${pull && catalog.github ? btn("pullTargets", "git-branch", "Share to pull request", "accept") : ""}
+    ${btn("copyReport", "copy", "Copy feedback", pull && catalog.github ? "outline" : "primary")}${btn("link", "link", "Copy private link", "outline")}</div>
+    <div class="error" id="pullError" role="alert"></div>
     <pre class="report">${attr(build.report)}</pre>
     ${build.github ? `<a class="btn outline" rel="noopener noreferrer" target="_blank" href="${attr(build.github)}">View GitHub issue ${icon("external-link")}</a>` : catalog.github && project.repo && !build.archived ? btn("github", "git-branch", "Create private GitHub issue", "outline") : ""}
     <div class="foot">${btn("connect", "terminal", "Connect an agent", "plain")}</div>`,
@@ -215,3 +221,36 @@ actions.github = () =>
       await actions.handoff();
     },
   );
+
+actions.pullTargets = async () => {
+  const path = "builds/" + build.id + "/pulls";
+  const error = $("#pullError");
+  error.textContent = "Checking open pull requests…";
+  let result;
+  try {
+    result = await api(path);
+  } catch (err) {
+    error.textContent = err.message;
+    return;
+  }
+  if (!modal.open || !error.isConnected) return;
+  const { repo, targets, snapshot, text } = result;
+  if (!targets.length) {
+    error.textContent = "No open PR in " + repo + " has this exact commit at its head.";
+    return;
+  }
+  const options = targets.map(p => `<option value="${p.number}">#${p.number} · ${attr(p.title)}</option>`).join("");
+  form(
+    "Submit review to GitHub",
+    `<label>Pull request in ${attr(repo)}
+      <select name="number" required>${targets.length > 1 ? '<option value="">Choose a pull request</option>' : ""}${options}</select></label>
+      <p>Everyone with repository access, including connected agents, can read this comment. Screenshots stay in Dibble. Posting won’t start an agent.</p>
+      <pre class="report">${attr(text)}</pre>`,
+    "Submit to PR",
+    async ({ number }) => {
+      const { url } = await api(path + "/" + number + "/" + snapshot, {});
+      show("Review submitted", `<a class="btn outline" target="_blank" rel="noopener noreferrer" href="${attr(url)}">View comment on ${attr(repo)} #${number} ${icon("external-link")}</a>`);
+    },
+    "accept",
+  );
+};

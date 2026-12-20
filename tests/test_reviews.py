@@ -182,6 +182,40 @@ class Desk(unittest.TestCase):
         with ThreadPoolExecutor(6) as workers:
             self.assertEqual(list(workers.map(get, range(28))), [200] * 28)
 
+    def test_private_pull_submission(self):
+        path = "/desk/builds/1/pulls"
+        revision = "c" * 40
+        self.assertEqual(self.client.get(path).status_code, 409)
+        self.post("/desk/features/1/comments", dict(message="Change this @agent <img>"))
+        for fid in (1, 2):
+            self.post(f"/desk/features/{fid}/decision", dict(status="approved", revision=revision))
+        repo = dict(private=True, full_name="example/north")
+        pr = dict(number=8, title="Demo", state="open", head=dict(sha=revision), base=dict(repo=repo))
+        stale = dict(pr, head=dict(sha="a" * 40))
+        with patch("desk.httpx.Client") as api:
+            c = api.return_value.__enter__.return_value
+            get = c.get.return_value.raise_for_status.return_value.json
+            get.side_effect = [repo, [stale, pr], dict(repo, private=False), repo, stale, repo, pr]
+            preview = self.client.get(path).json()
+            self.assertEqual(preview["targets"], [{"number": 8, "title": "Demo"}])
+            submit = path + "/8/" + preview["snapshot"]
+            self.post(submit, {}, 403)
+            self.post(submit, {}, 409)
+            self.assertFalse(c.post.called)
+            c.post.return_value.raise_for_status.return_value.json.return_value = {"id": 42}
+            for _ in range(2):
+                self.assertEqual(self.post(submit, {})["url"],
+                                 "https://github.com/example/north/pull/8#issuecomment-42")
+            self.assertEqual(c.post.call_count, 1)
+            self.assertEqual(c.post.call_args.args[0], "https://api.github.com/repos/example/north/issues/8/comments")
+            body = c.post.call_args.kwargs["json"]["body"]
+            self.assertIn("Change this", body)
+            self.assertNotIn("@agent", body)
+            self.assertNotIn("<img>", body)
+            self.post("/desk/features/1/comments", dict(message="Additional note"))
+            self.post(submit, {}, 409)
+            self.assertEqual(c.post.call_count, 1)
+
     def test_private_export_only_and_no_automatic_posts(self):
         with patch("desk.httpx.Client") as api:
             c = api.return_value.__enter__.return_value

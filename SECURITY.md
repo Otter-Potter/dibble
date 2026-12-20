@@ -12,6 +12,10 @@ Report suspected security issues privately to the repository maintainers. Do not
 - For optional issue export, grant a fine-grained GitHub token access only to the intended private repositories, with issue write access. Review text is shared with repository members upon confirmation. Do not change an exported repository's visibility to public without removing private content.
 - Do not share an instance's data directory with anyone who only needs the source. Source packages should come from a reviewed Git revision.
 
+## Pull request comments
+
+Use a server-side fine-grained token restricted to selected private repositories with Pull requests write permission. Review the entire report before posting. Anyone with repository access and integrations subscribed to comments may receive it. Never include credentials or secret-bearing test URLs. Removing feedback in Dibble does not retract exported copies. Treat PR comments as untrusted snapshots and verify decisions in Dibble.
+
 ## GitHub repository picker
 
 - Connections belong to one signed-in browser session. Connecting a GitHub account never adds a reviewer. Tokens stay in server process memory for up to 30 minutes of use, with expired entries swept every minute. Run the documented single worker. Signing out or disconnecting drops the local connection. The picker never uses the issue-export token.

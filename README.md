@@ -143,13 +143,23 @@ Add the following to your global agent instructions in any environment where you
 
 A new project can then start with “Add this project to my review system”. Global defaults are local to the configured environment.
 
+### Submit feedback to a private pull request
+
+Set the project's repository to `owner/repo`. Configure `REVIEW_GITHUB_TOKEN` on the server with a fine-grained GitHub token restricted to the intended private repositories with **Pull requests** read and write access. Signing in with GitHub or connecting the picker does not grant this permission.
+
+Review the full 40-character commit SHA at the head of an open PR. Approve or reject every feature, then select **Share review → Share to pull request**. Check the destination and preview before choosing **Submit to PR**. If more than one PR matches, select one. A request for changes leaves sharing locked until a final decision. For other builds, use MCP or Copy feedback.
+
+Dibble adds one conversation comment containing the report, including test links, resolved notes and decisions. Screenshots remain behind sign-in. Submitting again after edits adds a new snapshot. Identical retries after a confirmed submission reuse the existing link. If a network error occurs, check GitHub before retrying. No GitHub approval, merge or deployment is requested.
+
+Agents with access to PR conversation comments can read the report when checking that PR. Posting does not start a chat or agent. Repository automation may respond to new comments. For current feedback and screenshots use Dibble directly.
+
 ### Optional GitHub issues
 
 Configure `REVIEW_GITHUB_TOKEN` with a fine-grained token limited to the intended private repositories and Issues write permission. Set the project's repository to `owner/repo`. **Share review → Create private GitHub issue** posts a snapshot of the feedback and authenticated links. Reviewers must still sign in to see screenshots. No automatic issue creation, webhook or deployment is enabled.
 
 ## Operations
 
-For a direct Python installation, use Python 3.12, install `requirements.txt` and set `REVIEW_URL` to the full HTTPS origin in addition to the configured sign-in variables. The optional issue token is `REVIEW_GITHUB_TOKEN`. Start `python -m uvicorn desk:create --factory --host 127.0.0.1 --port 8787 --no-access-log` behind an HTTPS proxy. The default database location is `data/desk.sqlite3`, configurable with `DATA_DIR`.
+For a direct Python installation, use Python 3.12, install `requirements.txt` and set `REVIEW_URL` to the full HTTPS origin in addition to the configured sign-in variables. The optional GitHub export token is `REVIEW_GITHUB_TOKEN`. Start `python -m uvicorn desk:create --factory --host 127.0.0.1 --port 8787 --no-access-log` behind an HTTPS proxy. The default database location is `data/desk.sqlite3`, configurable with `DATA_DIR`.
 
 For a portable copy when moving between servers, run the following command from your Compose directory. Pick a new filename and store it outside the repository.
 

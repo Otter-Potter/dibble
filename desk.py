@@ -499,6 +499,77 @@ def create(directory=None, *, cloud=False, settings=None):
         db.execute("UPDATE builds SET released=? WHERE id=?", (now(), bid))
         return {"status": "released"}
 
+    def review_snapshot(db, bid):
+        b = build_info(db, bid)
+        repo = one(db, "SELECT repo FROM projects WHERE slug=?", b["project"])["repo"]
+        if not github or not repo or len(b["revision"]) != 40:
+            raise HTTPException(409, "Configure GitHub export, a repository and a full commit SHA.")
+        if b["archived"] or not b["features"] or any(
+            f["status"] not in ("approved", "rejected") for f in b["features"]
+        ):
+            raise HTTPException(409, "Approve or reject every feature before submitting.")
+        text = report(b, base)
+        # Keep user Markdown, mentions and remote images inert on GitHub.
+        safe = html.escape(text, quote=False).replace("@", "@\u200b")
+        body = (f"## Dibble review · {b['revision']}\n\n"
+                f"[Open private review]({base}/review/?build={bid})\n\n<pre>{safe}</pre>")
+        if len(body) > 64000:
+            raise HTTPException(422, "This review is too long for a single PR comment.")
+        return repo, b["revision"], text, body, digest(repo + body)
+
+    def private_repo(client, repo):
+        url = "https://api.github.com/repos/" + repo
+        info = client.get(url).raise_for_status().json()
+        if info.get("private") is not True or info["full_name"].lower() != repo.lower():
+            raise HTTPException(403, "Export is limited to the named private repository.")
+        return url
+
+    def matches(pr, repo, sha):
+        return (pr["state"] == "open" and pr["head"]["sha"] == sha
+                and pr["base"]["repo"]["full_name"].lower() == repo.lower())
+
+    def pr_client():
+        return httpx.Client(headers={"Authorization": "Bearer " + github,
+                                     "Accept": "application/vnd.github+json"}, timeout=8)
+
+    @app.get("/desk/builds/{bid}/pulls", dependencies=[Depends(owner, scope="function")])
+    def pull_targets(bid: int, db=Depends(database, scope="function")):
+        repo, sha, text, _, snapshot = review_snapshot(db, bid)
+        try:
+            with pr_client() as client:
+                url = private_repo(client, repo)
+                pulls = client.get(f"{url}/commits/{sha}/pulls?per_page=100").raise_for_status().json()
+                targets = [{"number": int(p["number"]), "title": p["title"]}
+                           for p in pulls if matches(p, repo, sha)]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            raise HTTPException(502, "Check GitHub token permissions and commit access.") from None
+        return {"repo": repo, "targets": targets, "text": text, "snapshot": snapshot}
+
+    @app.post("/desk/builds/{bid}/pulls/{number}/{snapshot}", dependencies=[Depends(owner, scope="function")])
+    def submit_pull(bid: int, number: int, snapshot: str, db=Depends(database, scope="function")):
+        db.execute("BEGIN IMMEDIATE")
+        repo, sha, _, body, current = review_snapshot(db, bid)
+        if snapshot != current or number < 1:
+            raise HTTPException(409, "Review changed. Reopen Share review before posting.")
+        prior = db.execute("SELECT snapshot,comment FROM pr_exports WHERE build=? AND repo=? AND number=?",
+                           (bid, repo, number)).fetchone()
+        link = f"https://github.com/{repo}/pull/{number}#issuecomment-"
+        if prior and prior["snapshot"] == current:
+            return {"url": link + str(prior["comment"])}
+        try:
+            with pr_client() as client:
+                url = private_repo(client, repo)
+                pr = client.get(f"{url}/pulls/{number}").raise_for_status().json()
+                if pr["number"] != number or not matches(pr, repo, sha):
+                    raise HTTPException(409, "The PR closed or changed. Review its latest commit.")
+                result = client.post(f"{url}/issues/{number}/comments", json={"body": body})
+                comment = int(result.raise_for_status().json()["id"])
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            raise HTTPException(502, "Could not confirm submission. Check the PR before retrying.") from None
+        db.execute("INSERT OR REPLACE INTO pr_exports VALUES (?,?,?,?,?)",
+                   (bid, repo, number, current, comment))
+        return {"url": link + str(comment)}
+
     @app.post("/desk/builds/{bid}/github", dependencies=[Depends(owner, scope="function")])
     def send_issue(bid: int, item: Release, db=Depends(database, scope="function")):
         if not github:

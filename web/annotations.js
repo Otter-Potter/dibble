@@ -6,6 +6,14 @@ const shapes = {
   arrow: ["move-up-right", "Arrow"],
   highlight: ["highlighter", "Highlight"],
 };
+const toolKey = "dibble.annotationTool";
+let tool = "pin";
+try {
+  const saved = localStorage.getItem(toolKey);
+  if (Object.hasOwn(shapes, saved)) tool = saved;
+} catch {
+  // Browser storage may be disabled. Keep the selection in memory.
+}
 const feedbackDrafts = new Map();
 function device(label) {
   return /mobile|phone/i.test(label)
@@ -189,7 +197,6 @@ function drawRail() {
       if (ref !== feature.id) return;
       mark = null;
       focusNote = saved.id;
-      tool = "pin";
       await sync();
       drawCanvas();
       $("#note-" + saved.id)?.scrollIntoView({ block: "nearest" });
@@ -273,7 +280,6 @@ actions.image = (el) => {
   before = false;
   zoom = 1;
   mark = null;
-  tool = "pin";
   drawCanvas();
   drawRail();
 };
@@ -289,6 +295,11 @@ actions.prior = () => {
 };
 actions.tool = (el) => {
   tool = el.dataset.tool;
+  try {
+    localStorage.setItem(toolKey, tool);
+  } catch {
+    // The current page can still use the selected tool.
+  }
   drawCanvas();
 };
 actions.fit = () => {
