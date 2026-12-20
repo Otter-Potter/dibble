@@ -224,12 +224,9 @@ function renderShare(review, path) {
       <strong>${attr(review.version)}</strong> · <code>${attr(review.revision.slice(0, 8))}</code>
       ${review.features.map(f => `<div class="row"><span>${attr(f.title)}</span>${badge(f.status)}</div>`).join("")}
     </div>
-    <h3>Connected agents</h3>
-    ${recipients ? `<p>Choose an agent to share with.</p>
-      ${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
+    ${recipients ? `${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
       `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
-    <div class="error" role="alert"></div>
-    ${catalog.cloud ? "" : agentLink("btn plain full")}`, "beside");
+    <div class="error" role="alert"></div>`, "beside");
   actions.shareAgent = async (button) => {
     button.disabled = true;
     try {
