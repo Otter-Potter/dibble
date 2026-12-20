@@ -224,8 +224,8 @@ function renderShare(review, path) {
       ${review.features.map(f => `<div class="row"><span>${attr(f.title)}</span>${badge(f.status)}</div>`).join("")}
     </div>
     <h3>Connected agents</h3>
-    ${recipients ? `<p>Share decisions, comments and marked screenshots privately in Dibble. Ask your agent to check this review in its chat.</p>
-      ${recipients}<p>Editing feedback clears the shared status. Share again after changes.</p>` :
+    ${recipients ? `<p>Choose an agent to share with.</p>
+      ${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
       `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
     <div class="error" role="alert"></div>
     ${catalog.cloud ? "" : agentLink("btn plain full")}`, true);

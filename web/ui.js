@@ -204,7 +204,6 @@ actions.history = () =>
           `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}><span>${attr(b.title)}<small>${attr(b.version)} · ${dateLabel(b.created)} · ${b.revision.slice(0, 8)}</small></span>${badge(b.status)}</a>`,
       )
       .join("") || "<p>No reviews yet.</p>",
-    true,
   );
 const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
 const canShare = () => !build?.archived && !!build?.features.length && build.features.every(decided);

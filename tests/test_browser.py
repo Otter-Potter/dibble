@@ -244,11 +244,7 @@ class Browser(unittest.TestCase):
                 panel = page.locator("#panel")
                 self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
                 if width > 1040:
-                    box = panel.bounding_box()
-                    if action == "history":
-                        self.assertAlmostEqual(box["x"] + box["width"], page.locator("#rail").bounding_box()["x"])
-                    else:
-                        self.assertEqual(box["x"], page.locator("#side").bounding_box()["width"])
+                    self.assertEqual(panel.bounding_box()["x"], page.locator("#side").bounding_box()["width"])
                 if action == "newBuild":
                     panel.locator("input[name=title]").fill("Sample")
                 else:
@@ -433,7 +429,9 @@ class Browser(unittest.TestCase):
             p.keyboard.press("Escape")
         p.set_viewport_size({"width": 390, "height": 844})
         p.locator(".share").click()
+        p.get_by_text("Choose an agent to share with.", exact=True).wait_for()
         p.get_by_role("button", name="Share with Codex").click()
+        p.get_by_text("Ask your agent to check the review.", exact=True).wait_for()
         p.locator(".receipt").wait_for()
         self.assertNotIn("GitHub", p.locator("#panel").inner_text())
         self.assertNotIn("Copy", p.locator("#panel").inner_text())
