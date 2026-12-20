@@ -134,7 +134,7 @@ class Build(Input):
 
 
 class Mark(Input):
-    kind: Literal["pin", "circle", "arrow", "highlight"]
+    kind: Literal["pin", "circle", "rectangle", "arrow", "highlight"]
     x: Coord
     y: Coord
     endX: Coord

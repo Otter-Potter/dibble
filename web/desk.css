@@ -503,6 +503,8 @@ header .crumb {
   background-size: 15px 15px;
 }
 .bar {
+  flex-wrap: wrap;
+  flex-shrink: 0;
   padding: 7px 12px;
   gap: 5px;
   border-bottom: 1px solid var(--stroke);
@@ -517,8 +519,12 @@ header .crumb {
   padding: 6px 8px;
   font-size: 12px;
 }
+.zoom {
+  margin-left: auto;
+}
 .tools,
 .zoom {
+  flex-shrink: 0;
   gap: 3px;
 }
 .tools span {

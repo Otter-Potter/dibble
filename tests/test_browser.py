@@ -125,7 +125,7 @@ class Browser(unittest.TestCase):
         p.locator("[data-do=resolve]").click()
         p.locator("article.resolved").wait_for()
         p.locator("[data-do=image]").nth(1).click()
-        for i, shape in enumerate(["circle", "arrow", "highlight"]):
+        for i, shape in enumerate(["circle", "arrow", "highlight", "rectangle"]):
             p.locator(f'[data-tool="{shape}"]').click()
             box = p.locator("#paper").bounding_box()
             x, y = box["x"] + 80, box["y"] + 50 + i * 60
@@ -138,7 +138,8 @@ class Browser(unittest.TestCase):
             p.locator("article.note").nth(i + 1).wait_for()
         p.reload()
         p.locator(".shape").first.wait_for()
-        self.assertEqual(p.locator(".shape").count(), 3)
+        self.assertEqual(p.locator(".shape").count(), 4)
+        self.assertEqual(p.locator('.shape rect[fill="none"]').count(), 1)
         self.assertFalse(self.errors)
         self.assertEqual(self.http.get("/desk/builds/1").json()["status"], "changes")
 
@@ -263,4 +264,31 @@ class Browser(unittest.TestCase):
             page.keyboard.press("Escape")
             enlarge.wait_for()
             page.close()
+        self.assertFalse(self.errors)
+
+    def test_mobile_rectangle(self):
+        p = self.page(320)
+        p.get_by_role("button", name="Rectangle", exact=True).tap()
+        self.assertTrue(p.locator(".bar").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        box = p.locator("#paper").bounding_box()
+        x, y = box["x"] + 170, box["y"] + 140
+        touch = p.context.new_cdp_session(p)
+        for event, points in [("touchStart", [{"x": x, "y": y}]),
+                              ("touchMove", [{"x": x - 90, "y": y - 55}]),
+                              ("touchEnd", [])]:
+            touch.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+        p.locator(".anchor").wait_for()
+        p.locator("#comment").tap()
+        p.locator("#comment").fill("Check spacing")
+        touch.detach()
+        p.locator(".send").tap()
+        p.locator(".note").wait_for()
+        p.locator("[data-do=doneFeedback]").tap()
+        p.reload()
+        rect = p.locator('.shape rect[fill="none"]')
+        rect.wait_for()
+        self.assertGreater(float(rect.get_attribute("width")), 0)
+        self.assertGreater(float(rect.get_attribute("height")), 0)
+        p.locator(".pin").tap()
+        self.assertEqual(p.locator("textarea[name=message]").input_value(), "Check spacing")
         self.assertFalse(self.errors)

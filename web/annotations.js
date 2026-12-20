@@ -2,6 +2,7 @@
 const shapes = {
   pin: ["message-circle-plus", "Pin comment"],
   circle: ["circle", "Circle"],
+  rectangle: ["rectangle", "Rectangle"],
   arrow: ["move-up-right", "Arrow"],
   highlight: ["highlighter", "Highlight"],
 };
@@ -82,6 +83,12 @@ function drawCanvas() {
       notify("Drag on the screenshot to draw a mark.");
       return;
     }
+    if (tool === "rectangle" && (Math.abs(x - pos.x) * paper.clientWidth < 3 ||
+        Math.abs(y - pos.y) * paper.clientHeight < 3)) {
+      drawMarks();
+      notify("Drag diagonally to draw a rectangle.");
+      return;
+    }
     mark = { ...pos, endX: x, endY: y, kind: tool };
     drawMarks();
     drawRail();
@@ -110,8 +117,9 @@ function drawMarks(live = null) {
       shape = `<path d="M${x} ${y}L${ex} ${ey}m${-s * Math.cos(t - 0.52)} ${-s * Math.sin(t - 0.52)}L${ex} ${ey}l${-s * Math.cos(t + 0.52)} ${-s * Math.sin(t + 0.52)}"/>`;
     } else if (m.kind === "circle") {
       shape = `<ellipse cx="${(x + ex) / 2}" cy="${(y + ey) / 2}" rx="${Math.abs(x - ex) / 2}" ry="${Math.abs(y - ey) / 2}"/>`;
-    } else if (m.kind === "highlight") {
-      shape = `<rect x="${Math.min(x, ex)}" y="${Math.min(y, ey)}" width="${Math.abs(x - ex)}" height="${Math.abs(y - ey)}" fill="#ffcf1244" stroke="#ffd600"/>`;
+    } else if (m.kind === "rectangle" || m.kind === "highlight") {
+      const style = m.kind === "highlight" ? 'fill="#ffcf1244" stroke="#ffd600"' : 'fill="none"';
+      shape = `<rect x="${Math.min(x, ex)}" y="${Math.min(y, ey)}" width="${Math.abs(x - ex)}" height="${Math.abs(y - ey)}" ${style}/>`;
     }
     const cls = `${resolved ? "resolved" : ""} ${focusNote === id ? "focused" : ""}`;
     if (shape)

@@ -3,7 +3,7 @@
 Dibble is an open source AI project review system. It gives you a private, self-hosted place to review software across projects. Open a build on your phone, compare its screenshots, leave numbered comments and record a decision. Connect your AI agent over MCP, use the standalone Python client, or copy feedback into any chat.
 
 - Group reviews by project, revision and feature. Display a version name alongside the exact commit being reviewed.
-- Pin notes, circle an area, draw arrows and highlight sections. Marks use relative image coordinates and stay aligned across screen sizes.
+- Pin notes, outline areas with circles or rectangles, draw arrows and highlight sections. Marks use relative image coordinates and stay aligned across screen sizes.
 - Compare before and after captures and open a separate test site for the same revision.
 - Approve, reject, request changes or reopen each feature. Recording a release locks its history. It never deploys the project.
 - Use a project-specific setup prompt or install the [Dibble skill](skills/dibble/SKILL.md). Optional GitHub export creates a private issue only after you confirm it.
@@ -68,7 +68,7 @@ Select **New review** and supply the full commit SHA or SHA-256 digest of the bu
 
 **Open test** goes to the URL you supplied. Use an isolated test environment with sample data. The hub does not build or execute incoming projects. For reproducible results, supply a URL pinned to the reviewed revision.
 
-Tap the screenshot to add a pin. Drag with the circle, arrow or highlighter selected to draw. Save a note, then choose a decision. **Share review** lets you copy a report or an authenticated link. **Review history** records the decisions. After all features are approved and you independently verify a deployment, choose **Record release**.
+Tap the screenshot to add a pin. Drag with the circle, rectangle, arrow or highlighter selected to draw. Save a note, then choose a decision. **Share review** lets you copy a report or an authenticated link. **Review history** records the decisions. After all features are approved and you independently verify a deployment, choose **Record release**.
 
 Tap a saved pin, a feedback number or **Edit** to revise the comment. The screenshot label still jumps to the mark. Saving keeps its number, location and resolution status. Reviewers can expand **Previous versions** to see earlier wording. Released and archived reviews are read-only. Agents get the latest wording. Already exported reports and GitHub issues remain unchanged.
 
