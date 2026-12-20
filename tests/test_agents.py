@@ -140,6 +140,32 @@ class Agents(unittest.TestCase):
         self.authorise("deny")
         self.assertFalse(self.owner.get("/desk/projects/north/setup").json()["connections"])
 
+    def test_private_agent_share(self):
+        token = self.authorise()["access_token"]
+        path = "/desk/builds/1/share"
+        self.assertEqual(self.owner.get(path).status_code, 409)
+        for fid, status in [(1, "changes"), (2, "rejected")]:
+            self.owner.post(f"/desk/features/{fid}/decision",
+                            json=dict(status=status, message="Adjust layout", revision="c"*40)).raise_for_status()
+        preview = self.owner.get(path).raise_for_status().json()
+        cid = preview["agents"][0]["id"]
+        send = f"{path}/{cid}/{preview['snapshot']}"
+        self.assertEqual(self.client.post(send, json={}, headers=WRITE).status_code, 401)
+        self.assertEqual(self.owner.post(f"{path}/999/{preview['snapshot']}", json={}).status_code, 403)
+        first = self.owner.post(send, json={}).raise_for_status().json()
+        self.assertEqual(self.owner.post(send, json={}).json(), first)
+        self.assertIsNone(first["agents"][0]["fetched_at"])
+        def latest(tok):
+            return self.tool(tok, "list_reviews", project="north")["structuredContent"]["reviews"][0]
+        self.assertIn("shared_at", latest(token))
+        self.assertNotIn("shared_at", latest(self.authorise()["access_token"]))
+        feedback = self.tool(token, "get_feedback", project="north", build=1)["structuredContent"]
+        self.assertEqual(feedback["shared_at"], latest(token)["shared_at"])
+        self.assertTrue(any(a.get("fetched_at") for a in self.owner.get(path).json()["agents"]))
+        self.owner.post("/desk/features/1/comments", json={"message":"More detail"}).raise_for_status()
+        self.assertNotIn("shared_at", latest(token))
+        self.assertEqual(self.owner.post(send, json={}).status_code, 409)
+
     def test_mcp_permissions_and_screenshot(self):
         tok = self.authorise()["access_token"]
         names = [t["name"] for t in self.rpc(tok, "tools/list", {}).json()["result"]["tools"]]

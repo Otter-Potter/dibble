@@ -102,7 +102,7 @@ actions.theme = (button) => {
   button.outerHTML = themeButton(!!button.closest(".dashboard"));
   $('[data-do="theme"]').focus();
 };
-function show(title, html) {
+function show(title, html, placement = "sidebar") {
   const trigger = document.activeElement;
   if (!panel.contains(trigger)) {
     panelTrigger?.removeAttribute("aria-expanded");
@@ -110,7 +110,11 @@ function show(title, html) {
     panelTrigger?.setAttribute("aria-expanded", "true");
   }
   document.body.classList.remove("drawer", "enlarged");
-  $("#app > main").before(panel);
+  panel.classList.toggle("rail-panel", placement === "replace");
+  if (placement !== "sidebar" && $("#rail")) {
+    if (placement !== "replace") document.body.classList.remove("feedback");
+    $("#rail").before(panel);
+  } else $("#app > main").before(panel);
   panel.innerHTML = `<div class="row panel-top"><h2 id="panel-title" tabindex="-1">${attr(title)}</h2>${btn("close", "x", "", "plain", "Close")}</div>${html}`;
   panel.scrollTop = 0;
   $("#panel-title").focus({preventScroll: true});
@@ -140,7 +144,7 @@ document.addEventListener("click", async (e) => {
   const action = actions[el.dataset.do];
   if (!action) return;
   if (el === panelTrigger && panel.isConnected) return actions.close();
-  if (el.closest("#side, .dashboard, header") && ["inbox", "history", "newBuild", "newProject", "connect", "handoff"].includes(el.dataset.do))
+  if (el.dataset.do === "decide" || el.closest("#side, .dashboard, header") && ["inbox", "history", "newBuild", "newProject", "connect", "handoff"].includes(el.dataset.do))
     el.focus({preventScroll: true});
   el.dataset.busy = 1;
   try {
@@ -203,7 +207,7 @@ actions.history = () =>
       .join("") || "<p>No reviews yet.</p>",
   );
 const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
-const canShare = () => !!build?.features.length && build.features.every(decided);
+const canShare = () => !build?.archived && !!build?.features.length && build.features.every(decided);
 function sidebar() {
   const active = catalog.projects.flatMap(pendingReviews).length;
   const progress = build?.features.filter(decided).length;
@@ -290,7 +294,10 @@ function moveFeature(dir) {
 }
 actions.next = () => moveFeature(1);
 actions.previous = () => moveFeature(-1);
-actions.feedback = () => document.body.classList.add("feedback");
+actions.feedback = () => {
+  if (panel.isConnected && panel.classList.contains("rail-panel")) actions.close();
+  document.body.classList.add("feedback");
+};
 actions.doneFeedback = () => document.body.classList.remove("feedback");
 actions.notes = () =>
   show(

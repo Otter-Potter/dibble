@@ -219,7 +219,7 @@ class Browser(unittest.TestCase):
             picker.select_option("chat")
             self.assertEqual(p.locator(".downloads a").count(), 0)
             p.locator("[data-do=copySetup]").tap()
-            self.assertIn("Copy feedback", p.evaluate("window.copied"))
+            self.assertIn("list_projects", p.evaluate("window.copied"))
             p.locator("#panel [data-do=close]").tap()
             self.assertFalse(p.locator("#panel").is_visible())
             p.close()
@@ -232,6 +232,9 @@ class Browser(unittest.TestCase):
             page.locator(".project-open").click()
             page.locator("#paper img").wait_for()
             self.assertEqual(page.locator("html").get_attribute("data-theme"), "dark")
+            for prop in ("--surface", "--sidebar", "--canvas", "--bg", "--toolbar"):
+                shade = page.evaluate("p => getComputedStyle(document.documentElement).getPropertyValue(p).trim()", prop)
+                self.assertEqual(len({shade[1:3], shade[3:5], shade[5:7]}), 1)
             for action, title in [("inbox", "Review queue"), ("history", "Build history"), ("newBuild", "New review")]:
                 if width == 320:
                     page.locator("header [data-do=drawer]").click()
@@ -373,6 +376,31 @@ class Browser(unittest.TestCase):
             page.close()
         self.assertFalse(self.errors)
 
+    def test_decisions_replace_feedback(self):
+        p = self.page(1440)
+        p.locator("#comment").fill("Keep this draft")
+        for width, status in [(1440, "approved"), (1200, "changes"), (810, "rejected"), (390, "approved")]:
+            p.set_viewport_size({"width": width, "height": 844})
+            if width < 781:
+                p.locator(".mobileDock [data-do=feedback]").click()
+            rail = p.locator("#rail")
+            box = rail.bounding_box()
+            work = p.locator("#work").bounding_box()
+            rail.locator(f"[data-value={status}]").click()
+            self.assertFalse(rail.is_visible())
+            panel = p.locator("#panel")
+            if width >= 781:
+                self.assertEqual(panel.bounding_box(), box)
+                self.assertEqual(p.locator("#work").bounding_box(), work)
+            self.assertTrue(panel.evaluate("el=>el.scrollWidth<=el.clientWidth"))
+            self.assertTrue(panel.evaluate("""el => Math.abs(el.getBoundingClientRect().bottom -
+                el.querySelector(".foot").getBoundingClientRect().bottom -
+                parseFloat(getComputedStyle(el).paddingBottom)) < 2"""))
+            p.get_by_role("button", name="Cancel").click()
+            self.assertTrue(rail.is_visible())
+            self.assertEqual(p.locator("#comment").input_value(), "Keep this draft")
+        self.assertFalse(self.errors)
+
     def test_share_requires_a_decision_for_every_feature(self):
         p = self.page(1440)
         share = p.get_by_role("button", name="Share review", exact=True)
@@ -389,15 +417,15 @@ class Browser(unittest.TestCase):
         p.locator("[data-do=next]").click()
         decide("changes")
         self.assertTrue(share.is_enabled())
-        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")
+        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(0, 121, 112)")
         self.assertIn("2 / 2", p.locator("#side .caps").inner_text())
         decide("approved")
         self.assertTrue(share.is_enabled())
         decide("rejected")
         self.assertTrue(share.is_enabled())
-        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")
+        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(0, 121, 112)")
         share.click()
-        p.locator(".report").wait_for()
+        p.get_by_text("No agent is connected to this project yet.").wait_for()
         p.keyboard.press("Escape")
         p.set_viewport_size({"width": 390, "height": 844})
         p.locator(".mobileDock [data-do=decide]").tap()
@@ -407,28 +435,52 @@ class Browser(unittest.TestCase):
         self.assertTrue(share.is_disabled())
         self.assertFalse(self.errors)
 
-    def test_share_to_pull_request(self):
+    def test_share_to_connected_agent(self):
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO agent_clients VALUES ('demo','{}',?)", (now(),))
+            db.execute("""INSERT INTO agent_connections
+                (project,client,label,callback,publish,created,access,expiry,refresh_expiry)
+                VALUES ('demo','demo','Codex','client.example',0,?,'fake',?,?)""",
+                       (now(), now()+600, now()+600))
         for fid in (1, 2):
             self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
-                           json={"status": "approved", "revision": "e"*40}).raise_for_status()
-        p = self.page(390)
-        p.locator(".share").tap()
-        repo = dict(private=True, full_name="example/demo")
-        pr = dict(number=3, title="First", state="open", head=dict(sha="e"*40), base=dict(repo=repo))
-        with patch("desk.httpx.Client") as api:
-            c = api.return_value.__enter__.return_value
-            c.get.return_value.raise_for_status.return_value.json.side_effect = [
-                repo, [pr, dict(pr, number=4)], repo, pr
-            ]
-            c.post.return_value.raise_for_status.return_value.json.return_value = {"id": 42}
-            p.locator("[data-do=pullTargets]").tap()
-            select = p.locator("select[name=number]")
-            self.assertEqual(select.input_value(), "")
-            select.select_option("3")
-            self.assertFalse(c.post.called)
-            p.get_by_role("button", name="Submit to PR").tap()
-            p.locator('a[href$="pull/3#issuecomment-42"]').wait_for()
-            self.assertEqual(c.post.call_count, 1)
+                           json={"status": "changes", "message": "Check spacing", "revision": "e"*40}).raise_for_status()
+        p = self.page(1440)
+        rail = p.locator("#rail")
+        panel = p.locator("#panel")
+        rail.locator("[data-do=buildInfo]").first.click()
+        box = panel.bounding_box()
+        self.assertAlmostEqual(box["x"] + box["width"], rail.bounding_box()["x"])
+        p.keyboard.press("Escape")
+        p.locator("#comment").fill("Unsent note")
+        requests = []
+        p.on("request", lambda req: requests.append(req.url))
+        for width in (1440, 810):
+            p.set_viewport_size({"width": width, "height": 844})
+            box = rail.bounding_box()
+            work = p.locator("#work").bounding_box()
+            p.locator(".share").click()
+            p.locator(".recipient").wait_for()
+            self.assertFalse(rail.is_visible())
+            self.assertEqual(panel.bounding_box(), box)
+            self.assertEqual(p.locator("#work").bounding_box(), work)
+            self.assertTrue(panel.evaluate("el=>el.scrollWidth<=el.clientWidth"))
+            p.keyboard.press("Escape")
+            self.assertEqual(p.locator("#comment").input_value(), "Unsent note")
+        p.set_viewport_size({"width": 390, "height": 844})
+        p.locator(".share").click()
+        p.locator(".recipient").wait_for()
+        self.assertNotIn("Connected agents", p.locator("#panel").inner_text())
+        self.assertNotIn("Choose an agent", p.locator("#panel").inner_text())
+        self.assertEqual(p.locator("#panel a[href='?agents=1']").count(), 0)
+        p.get_by_role("button", name="Share with Codex").click()
+        p.get_by_text("Ask your agent to check the review.", exact=True).wait_for()
+        p.locator(".receipt").wait_for()
+        self.assertFalse(any("/pulls" in url or "/github" in url for url in requests))
+        self.assertEqual(panel.locator("[role=alert]").inner_text(), "")
+        self.assertNotIn("GitHub", p.locator("#panel").inner_text())
+        self.assertNotIn("Copy", p.locator("#panel").inner_text())
+        self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
         self.assertFalse(self.errors)
 
     def test_mobile_rectangle(self):

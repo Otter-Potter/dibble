@@ -67,3 +67,21 @@ CREATE TABLE IF NOT EXISTS agent_extra_projects (
 CREATE TABLE IF NOT EXISTS agent_all_projects (
     connection INTEGER PRIMARY KEY REFERENCES agent_connections(id) ON DELETE CASCADE
 );
+
+-- Delivery state only. Review content stays in the project and is read under its current grant.
+CREATE TABLE IF NOT EXISTS agent_shares (
+    connection INTEGER NOT NULL REFERENCES agent_connections(id) ON DELETE CASCADE,
+    build INTEGER NOT NULL REFERENCES builds(id) ON DELETE CASCADE,
+    shared_at INTEGER NOT NULL, fetched_at INTEGER,
+    PRIMARY KEY (connection, build)
+);
+CREATE INDEX IF NOT EXISTS shares_by_build ON agent_shares(build);
+CREATE TRIGGER IF NOT EXISTS invalidate_decision_share AFTER INSERT ON decisions BEGIN
+    DELETE FROM agent_shares WHERE build=(SELECT build FROM features WHERE id=NEW.feature);
+END;
+CREATE TRIGGER IF NOT EXISTS invalidate_new_note_share AFTER INSERT ON comments BEGIN
+    DELETE FROM agent_shares WHERE build=(SELECT build FROM features WHERE id=NEW.feature);
+END;
+CREATE TRIGGER IF NOT EXISTS invalidate_note_share AFTER UPDATE ON comments BEGIN
+    DELETE FROM agent_shares WHERE build=(SELECT build FROM features WHERE id=NEW.feature);
+END;

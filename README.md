@@ -1,6 +1,6 @@
 # Dibble
 
-Dibble is an open source AI project review system. It gives you a private, self-hosted place to review software across projects. Open a build on your phone, compare its screenshots, leave numbered comments and record a decision. Connect your AI agent over MCP, use the standalone Python client, or copy feedback into any chat.
+Dibble is an open source AI project review system. It gives you a private, self-hosted place to review software across projects. Open a build on your phone, compare its screenshots, leave numbered comments and record a decision. Connect your AI agent over MCP or use the standalone Python client.
 
 - Group reviews by project, revision and feature. Display a version name alongside the exact commit being reviewed.
 - Pin notes, outline areas with circles or rectangles, draw arrows and highlight sections. Marks use relative image coordinates and stay aligned across screen sizes.
@@ -68,7 +68,7 @@ Select **New review** and supply the full commit SHA or SHA-256 digest of the bu
 
 **Open test** goes to the URL you supplied. Use an isolated test environment with sample data. The hub does not build or execute incoming projects. For reproducible results, supply a URL pinned to the reviewed revision.
 
-Tap the screenshot to add a pin. Drag with the circle, rectangle, arrow or highlighter selected to draw. Save a note, then choose a decision. **Share review** lets you copy a report or an authenticated link. **Review history** records the decisions. After all features are approved and you independently verify a deployment, choose **Record release**.
+Tap the screenshot to add a pin. Drag with the circle, rectangle, arrow or highlighter selected to draw. Save a note, then choose a decision. **Share review** flags the completed review for a connected agent. **Review history** records the decisions. After all features are approved and you independently verify a deployment, choose **Record release**.
 
 Tap a saved pin, a feedback number or **Edit** to revise the comment. The screenshot label still jumps to the mark. Saving keeps its number, location and resolution status. Reviewers can expand **Previous versions** to see earlier wording. Released and archived reviews are read-only. Agents get the latest wording. Already exported reports and GitHub issues remain unchanged.
 
@@ -105,7 +105,7 @@ The [Dibble skill](skills/dibble/SKILL.md) teaches compatible agents how to matc
 | GitHub Copilot | `.github/copilot-instructions.md` | `.github/skills/dibble/SKILL.md` |
 | Gemini CLI | `GEMINI.md` | `.gemini/skills/dibble/SKILL.md` |
 
-Choose the preset that matches your installed client. File support and MCP settings vary by version. If your client supports neither project files nor tools, choose **Chat without project files**, copy the prompt, then use **Share review → Copy feedback**. Check the text before sharing it with a third party.
+Choose the preset that matches your installed client. File support and MCP settings vary by version. Choose a client with MCP access to receive shared reviews.
 
 ### MCP tools
 
@@ -153,19 +153,13 @@ Add the following to your global agent instructions in any environment where you
 
 A new project can then start with “Add this project to my review system”. Global defaults are local to the configured environment.
 
-### Submit feedback to a private pull request
+### Share feedback with an agent
 
-Set the project's repository to `owner/repo`. Configure `REVIEW_GITHUB_TOKEN` on the server with a fine-grained GitHub token restricted to the intended private repositories with **Pull requests** read and write access. Signing in with GitHub or connecting the picker does not grant this permission.
+After every feature has a decision, open **Share review** and choose **Share with** beside the intended connection. Only active connections with access to this project appear. Sharing works for public and private repositories. It never posts to GitHub or changes access rights. Other authorised agents retain their existing read access.
 
-Review the full 40-character commit SHA at the head of an open PR. Choose **Approve**, **Request changes** or **Reject** for each feature, then select **Share review → Share to pull request**. Check the destination and preview before choosing **Submit to PR**. If more than one PR matches, select one. Share review turns green once every feature has a decision. Reopening any feature disables sharing until you decide again. For other builds, use MCP or Copy feedback.
+Ask the agent to check reviews. MCP clients can find the selected review via `shared_at` in `list_reviews` and retrieve the exact revision with `get_feedback`. Reopen the panel to see when the agent fetched it. This receipt does not imply the agent has acted on the feedback. Sharing cannot start a chat. Changing a comment or decision clears the receipt and requires sharing again.
 
-Dibble adds one conversation comment containing the report, including test links, resolved notes and decisions. Screenshots remain behind sign-in. Submitting again after edits adds a new snapshot. Identical retries after a confirmed submission reuse the existing link. If a network error occurs, check GitHub before retrying. No GitHub approval, merge or deployment is requested.
-
-Agents with access to PR conversation comments can read the report when checking that PR. Posting does not start a chat or agent. Repository automation may respond to new comments. For current feedback and screenshots use Dibble directly.
-
-### Optional GitHub issues
-
-Configure `REVIEW_GITHUB_TOKEN` with a fine-grained token limited to the intended private repositories and Issues write permission. Set the project's repository to `owner/repo`. **Share review → Create private GitHub issue** posts a snapshot of the feedback and authenticated links. Reviewers must still sign in to see screenshots. No automatic issue creation, webhook or deployment is enabled.
+Existing private GitHub export API endpoints remain available to configured installations, separately from this workflow.
 
 ## Operations
 

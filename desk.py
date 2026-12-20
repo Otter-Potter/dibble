@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import html
+import json
 import os
 import secrets
 import sqlite3
@@ -499,6 +500,40 @@ def create(directory=None, *, cloud=False, settings=None):
         db.execute("UPDATE builds SET released=? WHERE id=?", (now(), bid))
         return {"status": "released"}
 
+    def share_options(db, bid):
+        b = build_info(db, bid)
+        if b["archived"] or not b["features"] or any(
+            f["status"] not in ("approved", "changes", "rejected") for f in b["features"]
+        ):
+            raise HTTPException(409, "Record a decision for every feature before sharing.")
+        receipts = {r["connection"]: dict(r) for r in db.execute(
+            "SELECT connection,shared_at,fetched_at FROM agent_shares WHERE build=?", (bid,)
+        )}
+        agents = [
+            {**{key: c[key] for key in ("id", "label", "callback", "created")}, **receipts.get(c["id"], {})}
+            for c in connections(db, b["project"])
+        ]
+        return {"agents": agents, "snapshot": digest(json.dumps(b, sort_keys=True)),
+                "version": b["version"], "revision": b["revision"], "status": b["status"],
+                "features": [{"title": f["title"], "status": f["status"]} for f in b["features"]]}
+
+    @app.get("/desk/builds/{bid}/share", dependencies=[Depends(owner, scope="function")])
+    def share_preview(bid: int, db=Depends(database, scope="function")):
+        db.execute("BEGIN")
+        return share_options(db, bid)
+
+    @app.post("/desk/builds/{bid}/share/{cid}/{snapshot}", dependencies=[Depends(owner, scope="function")])
+    def share_agent(bid: int, cid: int, snapshot: str, db=Depends(database, scope="function")):
+        db.execute("BEGIN IMMEDIATE")
+        current = share_options(db, bid)
+        if snapshot != current["snapshot"]:
+            raise HTTPException(409, "Feedback changed. Reopen Share review to check the latest version.")
+        if not any(c["id"] == cid for c in current["agents"]):
+            raise HTTPException(403, "This agent no longer has access to the project.")
+        db.execute("INSERT OR IGNORE INTO agent_shares(connection,build,shared_at) VALUES (?,?,?)",
+                   (cid, bid, now()))
+        return share_options(db, bid)
+
     def review_snapshot(db, bid):
         b = build_info(db, bid)
         repo = one(db, "SELECT repo FROM projects WHERE slug=?", b["project"])["repo"]
@@ -639,6 +674,11 @@ def create(directory=None, *, cloud=False, settings=None):
         if not updated.rowcount:
             raise HTTPException(404, "Connection expired or disconnected.")
         item.save_scope(db, cid, selected)
+        if not item.all_projects:
+            db.execute("""DELETE FROM agent_shares WHERE connection=? AND build IN
+                       (SELECT id FROM builds WHERE project<>? AND project NOT IN
+                       (SELECT project FROM agent_extra_projects WHERE connection=?))""",
+                       (cid, selected[0], cid))
         return {"ok": True}
 
     @app.delete("/desk/agents/{cid}", dependencies=[Depends(owner, scope="function")])
