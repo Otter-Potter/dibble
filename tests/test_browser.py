@@ -24,6 +24,26 @@ URL = "https://review.example"
 
 @unittest.skipUnless(sync_playwright, "Requires Playwright and Chromium")
 class Browser(unittest.TestCase):
+    def test_deployment_panel(self):
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
+        page = self.page(1440)
+        self.assertTrue(page.get_by_role("button", name="Share feedback").is_disabled())
+        page.get_by_role("button", name="Project settings").click()
+        self.assertTrue(page.locator('[name="enabled"]').is_checked())
+        page.get_by_role("button", name="Cancel").click()
+        for fid in (1, 2):
+            self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
+                           json={"status": "approved", "revision": "e"*40}).raise_for_status()
+        for width in (390, 1440):
+            page = self.page(width)
+            page.get_by_role("button", name="Approve & deploy").click()
+            page.get_by_text("Configure the deployment GitHub App first.").wait_for()
+            page.locator("#panel").get_by_text("Share feedback").click()
+            page.locator(".share-summary").wait_for()
+            page.close()
+        self.assertFalse(self.errors)
+
     def setUp(self):
         env = {
             "REVIEW_URL": URL,

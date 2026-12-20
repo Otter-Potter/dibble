@@ -144,7 +144,7 @@ document.addEventListener("click", async (e) => {
   const action = actions[el.dataset.do];
   if (!action) return;
   if (el === panelTrigger && panel.isConnected) return actions.close();
-  if (el.dataset.do === "decide" || el.closest("#side, .dashboard, header") && ["inbox", "history", "newBuild", "newProject", "connect", "handoff"].includes(el.dataset.do))
+  if (el.dataset.do === "decide" || el.closest("#side, .dashboard, header") && ["inbox", "history", "newBuild", "newProject", "connect", "handoff", "deploymentSettings", "deployment"].includes(el.dataset.do))
     el.focus({preventScroll: true});
   el.dataset.busy = 1;
   try {
@@ -224,7 +224,8 @@ function sidebar() {
     ${build.notes ? btn("notes", "file-text", "Release notes", "plain left") : ""}`
         : ""
     }
-    </div><footer>${themeButton()}${btn("newProject", "folder-plus", "Add project", "plain left")}
+    </div><footer>${project && !catalog.cloud ? btn("deploymentSettings", "settings-2", "Project settings", "plain left") : ""}
+      ${themeButton()}${btn("newProject", "folder-plus", "Add project", "plain left")}
       ${btn("connect", "terminal", "Connect an agent", "plain left")}
       ${catalog.cloud ? "" : agentLink("plain left btn")}
       ${catalog.cloud ? "" : btn("logout", "log-out", "Sign out", "plain left")}
@@ -238,8 +239,7 @@ function header() {
     ${
       build
         ? `<div class="row headRight"><span class="wide">${badge(build.archived ? "archive" : build.status)}</span>
-    ${btn("handoff", "send", "Share review", ready ? "accept share" : "outline share",
-      "Share review", ready ? "" : 'disabled aria-description="Record a decision for every feature to share this review."')}
+    ${reviewAction(ready)}
     ${feature.target ? `<a class="btn primary" href="${attr(feature.target)}" target="_blank" rel="noopener noreferrer">Open test ${icon("external-link", 15)}</a>` : ""}</div>`
         : ""
     }</header>`;

@@ -85,3 +85,14 @@ END;
 CREATE TRIGGER IF NOT EXISTS invalidate_note_share AFTER UPDATE ON comments BEGIN
     DELETE FROM agent_shares WHERE build=(SELECT build FROM features WHERE id=NEW.feature);
 END;
+
+-- Opt-in belongs to the reviewer, never to a submitted build or project key.
+CREATE TABLE IF NOT EXISTS deployment_settings (
+    project TEXT PRIMARY KEY REFERENCES projects(slug) ON DELETE CASCADE,
+    repo TEXT NOT NULL, workflow TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS deployment_merges (
+    build INTEGER PRIMARY KEY REFERENCES builds(id) ON DELETE CASCADE,
+    repo TEXT NOT NULL, workflow TEXT NOT NULL, number INTEGER NOT NULL,
+    sha TEXT NOT NULL, created INTEGER NOT NULL
+);
