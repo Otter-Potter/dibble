@@ -181,3 +181,7 @@ See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 ## Licence
 
 The application, skill and client are under the [MIT licence](LICENSE). Inter is included under the [SIL Open Font License](web/Inter-OFL.txt). The selected Lucide icons retain their [upstream licences](web/icons-LICENSE.txt). You keep the rights to your own submissions.
+
+### Optional continuous deployment for Otter-Potter/dibble
+
+The [server-side updater](deploy/README.md) follows this public repository's main branch on an existing systemd and Docker Compose installation. It is opt-in and specific to this repository. Other installations continue to update manually.
