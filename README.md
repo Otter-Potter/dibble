@@ -26,9 +26,21 @@ Replace `https://reviews.example.org` with your HTTPS origin. Register each call
 | [GitHub OAuth App](https://github.com/settings/developers) | `https://reviews.example.org/auth/github/return` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OWNERS` | Numeric account IDs from the `id` field at `https://api.github.com/users/USERNAME` |
 | [Google OAuth client](https://console.cloud.google.com/auth/clients) of type Web application | `https://reviews.example.org/auth/google/return` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OWNERS` | Exact Google-verified email addresses, compared case-insensitively |
 
-Use dedicated applications. Discord requests `identify`. GitHub uses the public profile and requests no repository scopes. Issue export uses a separate token. Google requests `openid email`. Add your Google account as a test user if the consent screen is in testing. Each allowed identity has full access to all projects. Accounts are never automatically linked across providers.
+Use dedicated applications. Discord requests `identify`. GitHub sign-in uses the public profile and requests no repository scopes during login. Issue export uses a separate token. Google requests `openid email`. Add your Google account as a test user if the consent screen is in testing. Each allowed identity has full access to all projects. Accounts are never automatically linked across providers.
 
 **Upgrading** Existing Discord settings and callbacks still work. Rebuild with your existing Compose project and volume. Reviewers must sign in again because sessions now record a provider and identity. No database migration is needed. To check each provider, use a private window, confirm the right workspace opens, sign out and verify that an unlisted account is denied.
+
+### Choose a project from GitHub
+
+Open **Add project → GitHub**. If you signed in through GitHub, Dibble can already show your public repositories. For Google or Discord, choose **Connect GitHub** and authorise the account you want to browse. This keeps your existing reviewer session and grants no new sign-in rights.
+
+Filter by owner or repository name. Results start with the 100 most recently updated repositories. **Load more repositories** includes the next page in the filter. Select a repository, check the suggested name and ID, optionally add a test URL, and choose **Create project**. Only the selected project details are saved. **Enter manually** works without a GitHub connection, including for private projects.
+
+Use the existing GitHub OAuth app and callback above. For connection only, configure both GitHub client credentials, leave `GITHUB_OWNERS` empty and enable another sign-in provider. If GitHub is unconfigured, Dibble opens manual entry directly.
+
+**Private repositories** require a separate opt-in. The GitHub OAuth App `repo` permission allows broad read and write access. Dibble uses this grant only to read account and repository metadata. Organisation policies may limit results. Use manual entry to avoid granting this access.
+
+The picker connection expires after 30 minutes or a server restart. Reconnect from **Add project**. Disconnecting removes this browser session's connection. To revoke the app's grant, use [GitHub authorised applications](https://github.com/settings/applications).
 
 ### Server with an existing HTTPS proxy
 
@@ -46,6 +58,10 @@ docker compose --profile tls up -d --build
 
 The optional Caddy service obtains the certificate and forwards traffic. Use only one proxy for the hostname. The health check is available at `/health`.
 
+## Project dashboard
+
+After sign-in, select a project card to open its newest pending review, starting with the first undecided feature. If nothing is pending, the card opens the latest review or the empty project. Use **New review** or **Connect an agent** directly on a card. The dark orange queue count shows builds with a pending status. Select the Dibble logo or **Project dashboard** to return. Shared review links still open the specified build and feature.
+
 ## First review
 
 Select **New review** and supply the full commit SHA or SHA-256 digest of the build you are testing. Add one or more features, screenshots and test URLs. Use Mobile and Desktop as image filenames for automatic device selection. Add matching originals to enable the Before and After switch.
@@ -53,6 +69,10 @@ Select **New review** and supply the full commit SHA or SHA-256 digest of the bu
 **Open test** goes to the URL you supplied. Use an isolated test environment with sample data. The hub does not build or execute incoming projects. For reproducible results, supply a URL pinned to the reviewed revision.
 
 Tap the screenshot to add a pin. Drag with the circle, arrow or highlighter selected to draw. Save a note, then choose a decision. **Share review** lets you copy a report or an authenticated link. **Review history** records the decisions. After all features are approved and you independently verify a deployment, choose **Record release**.
+
+Tap a saved pin, a feedback number or **Edit** to revise the comment. The screenshot label still jumps to the mark. Saving keeps its number, location and resolution status. Reviewers can expand **Previous versions** to see earlier wording. Released and archived reviews are read-only. Agents get the latest wording. Already exported reports and GitHub issues remain unchanged.
+
+**Upgrading** Back up your existing volume first. Startup adds the `comment_edits` table automatically. Existing feedback starts at version zero. Previous versions contain private feedback and are included in review backups.
 
 ## Connect an agent
 

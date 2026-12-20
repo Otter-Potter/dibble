@@ -21,6 +21,11 @@ CREATE TABLE IF NOT EXISTS comments (
     id INTEGER PRIMARY KEY, feature INTEGER NOT NULL REFERENCES features(id), image INTEGER REFERENCES images(id),
     mark TEXT, message TEXT NOT NULL, created INTEGER NOT NULL, resolved INTEGER
 );
+CREATE TABLE IF NOT EXISTS comment_edits (
+    comment INTEGER NOT NULL REFERENCES comments(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL, message TEXT NOT NULL, edited INTEGER NOT NULL,
+    PRIMARY KEY(comment,version)
+);
 CREATE TABLE IF NOT EXISTS decisions (
     id INTEGER PRIMARY KEY, feature INTEGER NOT NULL REFERENCES features(id), status TEXT NOT NULL,
     message TEXT NOT NULL, created INTEGER NOT NULL

@@ -12,6 +12,11 @@ Report suspected security issues privately to the repository maintainers. Do not
 - For optional issue export, grant a fine-grained GitHub token access only to the intended private repositories, with issue write access. Review text is shared with repository members upon confirmation. Do not change an exported repository's visibility to public without removing private content.
 - Do not share an instance's data directory with anyone who only needs the source. Source packages should come from a reviewed Git revision.
 
+## GitHub repository picker
+
+- Connections belong to one signed-in browser session. Connecting a GitHub account never adds a reviewer. Tokens stay in server process memory for up to 30 minutes of use, with expired entries swept every minute. Run the documented single worker. Signing out or disconnecting drops the local connection. The picker never uses the issue-export token.
+- Public browsing filters out private repositories. Opting into private discovery requests GitHub's broad `repo` scope, including write permissions. GitHub may also return previously granted permissions on later logins. Use a dedicated OAuth app, protect server memory and revoke unused grants in GitHub. A selected repository name becomes visible to the workspace and to agents authorised for that project.
+
 ## Agent access
 
 - Prefer OAuth for MCP. Dibble uses the official MCP SDK's client registration, consent redirect, token and revocation handlers. Registrations alone confer no rights. Check the return host in the consent screen against the application you opened. Agent names are provided by the registering client.

@@ -81,3 +81,71 @@ class SignIn(unittest.TestCase):
             c = self.open({k: v for k, v in ALL.items() if k == "REVIEW_URL" or k.startswith(name.upper())})
             self.assertIn("/auth/" + name, c.get("/review/").text)
             self.assertEqual(c.get("/auth/discord").status_code, 404)
+
+    def test_repository_link_preserves_google_owner(self):
+        c = self.client
+        self.profile({"email": "owner@example.org", "email_verified": True})
+        self.assertEqual(c.get(self.begin("google")).status_code, 307)
+        original = c.cookies[COOKIE]
+        self.assertFalse(c.get("/desk/github/repos").json()["connected"])
+        self.assertEqual(c.post("/desk/github/connect").status_code, 403)
+        headers = {"X-Review": "1"}
+        link = c.post("/desk/github/connect?private=true", headers=headers)
+        params = parse_qs(urlsplit(link.json()["url"]).query)
+        self.assertEqual(params["scope"], ["repo"])
+        self.assertEqual(params["redirect_uri"], [URL + "/auth/github/return"])
+        path = "/auth/github/return?code=sample&state=" + c.cookies[FLOW]
+        other = TestClient(c.app, base_url=URL, follow_redirects=False)
+        self.addCleanup(other.close)
+        for cookie in (FLOW, VERIFIER):
+            other.cookies.set(cookie, c.cookies[cookie])
+        self.assertEqual(other.get(path).status_code, 403)
+        self.profile({"id": 777, "login": "alex"})
+        self.post.return_value.raise_for_status.return_value.json.return_value = {
+            "access_token": "never-send-this", "scope": "repo"
+        }
+        result = c.get(path)
+        self.assertEqual(result.headers["location"], "/review/?add=github")
+        self.assertEqual(original, c.cookies[COOKIE])
+        self.assertEqual(c.get(path).status_code, 403)
+        response = self.get.return_value
+        response.links = {"next": {"url": "https://untrusted.example"}}
+        self.profile([{"full_name": "team/demo", "private": True, "secret": "ignored"}])
+        page = c.get("/desk/github/repos?page=2")
+        self.assertEqual(page.json(), {"connected": True, "login": "alex", "private": True,
+                         "more": True, "repos": [{"name": "team/demo", "private": True}]})
+        self.assertEqual(self.get.call_args.kwargs["params"]["page"], 2)
+        self.assertEqual(self.get.call_args.args[0], "https://api.github.com/user/repos")
+        self.assertEqual(other.get("/desk/github/repos").status_code, 401)
+        self.assertEqual(c.get("/desk/github/repos", headers={
+            "Authorization": "Bearer " + SETTINGS["PUBLISHER_TOKEN"]}).status_code, 403)
+        c.delete("/desk/github/connect", headers=headers).raise_for_status()
+        self.assertFalse(c.get("/desk/github/repos").json()["connected"])
+        self.assertEqual(c.get("/desk/projects").status_code, 200)
+
+    def test_github_signin_browses_public_only(self):
+        c = self.client
+        self.profile({"id": 42, "login": "alex"})
+        c.get(self.begin("github"))
+        self.get.return_value.links = {}
+        self.profile([{"full_name": "alex/demo", "private": False},
+                      {"full_name": "alex/hidden", "private": True}])
+        result = c.get("/desk/github/repos").json()
+        self.assertEqual(result["repos"], [{"name": "alex/demo", "private": False}])
+        self.assertEqual(self.get.call_args.kwargs["params"]["visibility"], "public")
+        self.get.return_value.status_code = 401
+        self.assertFalse(c.get("/desk/github/repos").json()["connected"])
+        self.assertEqual(c.get("/desk/projects").status_code, 200)
+
+    def test_link_only_discord_and_cancel(self):
+        c = self.open(dict(ALL, GITHUB_OWNERS=""))
+        self.assertNotIn("Sign in with GitHub", c.get("/review/").text)
+        self.assertEqual(c.get("/auth/github").status_code, 404)
+        c.get("/auth/discord")
+        self.profile({"id": SETTINGS["DISCORD_OWNERS"]})
+        c.get("/auth/return?code=ok&state=" + c.cookies[FLOW])
+        link = c.post("/desk/github/connect", headers={"X-Review": "1"})
+        self.assertNotIn("scope=repo", link.json()["url"])
+        result = c.get("/auth/github/return?error=access_denied&state=" + c.cookies[FLOW])
+        self.assertEqual(result.headers["location"], "/review/?add=cancelled")
+        self.assertEqual(c.get("/desk/projects").status_code, 200)

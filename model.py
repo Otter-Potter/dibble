@@ -147,6 +147,11 @@ class Comment(Input):
     message: str = Field(min_length=1, max_length=6000)
 
 
+class CommentEdit(Input):
+    message: str = Field(min_length=1, max_length=6000)
+    version: int = Field(ge=0, strict=True)
+
+
 class Decision(Input):
     status: Status
     message: Text = ""
@@ -230,7 +235,12 @@ def build_info(db, bid):
         f["images"] = rows(
             db, "SELECT id,label,prior,width,height FROM images WHERE feature=? ORDER BY id", f["id"]
         )
-        f["comments"] = rows(db, "SELECT * FROM comments WHERE feature=? ORDER BY id", f["id"])
+        f["comments"] = rows(
+            db,
+            """SELECT c.*, (SELECT count(*) FROM comment_edits WHERE comment=c.id) AS version
+               FROM comments c WHERE feature=? ORDER BY c.id""",
+            f["id"],
+        )
         for c in f["comments"]:
             c["mark"] = json.loads(c["mark"]) if c["mark"] else None
         f["decisions"] = rows(db, "SELECT * FROM decisions WHERE feature=? ORDER BY id DESC", f["id"])

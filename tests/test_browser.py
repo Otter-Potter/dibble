@@ -75,7 +75,7 @@ class Browser(unittest.TestCase):
                 self.assertEqual(link.get_attribute("href"), "/auth/" + label.lower())
             page.close()
 
-    def page(self, width, target="#paper img"):
+    def page(self, width, target="#paper img", path="?build=1"):
         page = self.browser.new_page(
             viewport={"width": width, "height": 844}, has_touch=True, is_mobile=width < 700
         )
@@ -93,7 +93,7 @@ class Browser(unittest.TestCase):
 
         page.route("**/*", intercept)
         page.on("pageerror", lambda err: self.errors.append(str(err)))
-        page.goto(URL + "/review/")
+        page.goto(URL + "/review/" + path)
         page.locator(target).wait_for()
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
         return page
@@ -172,4 +172,95 @@ class Browser(unittest.TestCase):
             p.locator("#modal [data-do=close]").tap()
             self.assertFalse(p.locator("dialog").is_visible())
             p.close()
+        self.assertFalse(self.errors)
+
+    def test_repository_picker(self):
+        for width in (320, 810, 1440):
+            p = self.page(width)
+            p.locator("header [data-do=projects]").tap()
+            p.locator("dialog [data-do=newProject]").tap()
+            p.get_by_text("Connect GitHub", exact=True).wait_for()
+            p.get_by_text("Enter manually").tap()
+            p.locator("[name=name]").fill("Sample")
+            self.assertEqual(p.locator("[name=slug]").input_value(), "sample")
+            p.route("**/desk/github/repos*", lambda route: route.fulfill(json={
+                "connected": True, "login": "alex", "private": True, "more": False,
+                "repos": [{"name": "alex/demo", "private": True},
+                          {"name": "team/my-project", "private": False}]}))
+            p.get_by_text("Choose from GitHub").tap()
+            p.locator("#repo-search").fill("team")
+            self.assertEqual(p.locator(".repo-item").count(), 1)
+            self.assertTrue(p.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth"))
+            p.locator("#repo-search").fill("demo")
+            p.locator(".repo-item").tap()
+            self.assertEqual(p.locator("[name=slug]").input_value(), "demo-2")
+            self.assertEqual(p.locator("[name=repo]").input_value(), "alex/demo")
+            if width == 1440:
+                p.get_by_text("Create project", exact=True).tap()
+                p.locator("#agent-type").wait_for()
+                self.assertIn("project=demo-2", p.url)
+            p.close()
+        self.assertFalse(self.errors)
+
+    def test_dashboard_to_comment_editor(self):
+        for width in [320, 810, 1440]:
+            p = self.page(width, ".project-card", "")
+            self.assertEqual(p.locator("[data-do=inbox] .count").inner_text(), "1")
+            self.assertEqual(p.locator(".project-open").get_attribute("href"), "?build=1&next=1")
+            p.locator(".project-open").tap()
+            p.locator("#paper img").wait_for()
+            p.close()
+        p = self.page(390)
+        p.locator("#paper").tap(position={"x": 90, "y": 100})
+        p.locator("#comment").fill("First wording")
+        p.locator(".send").tap()
+        p.locator(".noteLabel b").tap()
+        p.locator("textarea[name=message]").fill("Second wording")
+        p.get_by_text("Save changes", exact=True).tap()
+        p.get_by_text("Second wording", exact=True).wait_for()
+        p.locator("[data-do=doneFeedback]").tap()
+        p.locator(".pin").tap()
+        self.assertEqual(p.locator("textarea[name=message]").input_value(), "Second wording")
+        p.locator("#prior-text summary").tap()
+        p.get_by_text("First wording").wait_for()
+        p.get_by_text("Cancel", exact=True).tap()
+        self.assertEqual(p.locator(".note").count(), 1)
+        self.assertFalse(self.errors)
+
+    def test_dashboard_selects_pending_feature_and_respects_links(self):
+        self.http.post("/desk/features/1/decision", headers={"X-Review": "1"},
+                       json={"status": "approved", "revision": "e"*40}).raise_for_status()
+        page = self.page(390, ".project-card", "")
+        page.get_by_text("Start reviewing").tap()
+        page.locator(".intro h1").wait_for()
+        self.assertEqual(page.locator(".intro h1").inner_text(), "A second feature")
+        page.goto(URL + "/review/?build=1&feature=1")
+        page.locator("#paper img").wait_for()
+        self.assertEqual(page.locator(".intro h1").inner_text(), "A feature")
+        page.close()
+
+    def test_fullscreen_exit_stays_clear(self):
+        for width in (320, 810, 1440):
+            page = self.page(width)
+            enlarge = page.get_by_role("button", name="Enlarge preview")
+            leave = page.get_by_role("button", name="Exit fullscreen")
+            enlarge.tap()
+            self.assertFalse(page.locator("#rail").is_visible())
+            page.locator("[data-do=plus]").tap()
+            self.assertTrue(leave.evaluate("""b => {
+                const r = b.getBoundingClientRect();
+                return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+            }"""))
+            leave.tap()
+            enlarge.tap()
+            if width > 780:
+                page.locator("#paper").tap(position={"x": 80, "y": 90})
+                page.locator("#comment").wait_for()
+                self.assertLessEqual(page.locator("#canvas").bounding_box()["width"],
+                                     page.locator("#rail").bounding_box()["x"])
+                leave.tap()
+                enlarge.tap()
+            page.keyboard.press("Escape")
+            enlarge.wait_for()
+            page.close()
         self.assertFalse(self.errors)

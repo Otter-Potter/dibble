@@ -36,6 +36,7 @@ function drawCanvas() {
     <div class="tools row">${closed() ? badge("archive") : before ? "<span>Original screenshot</span>" : tools}</div>
     <div class="zoom row">${btn("minus", "minus", "", "plain", "Zoom out")}${btn("fit", null, zoom === 1 ? "Fit" : Math.round(zoom * 100) + "%", "plain", "Fit to width")}${btn("plus", "plus", "", "plain", "Zoom in")}<span class="vline"></span>${btn("large", "maximize-2", "", "plain", "Enlarge preview")}</div>
   </div><div id="viewport"><div id="paper"><img src="/desk/images/${source.id}" alt="${attr(feature.title + " · " + source.label)}" width="${source.width}" height="${source.height}" draggable="false"><div id="marks"></div></div></div></div>`;
+  updatePreviewButton();
   const paper = $("#paper");
   function size() {
     if (!paper.isConnected) return;
@@ -114,8 +115,8 @@ function drawMarks(live = null) {
     }
     const cls = `${resolved ? "resolved" : ""} ${focusNote === id ? "focused" : ""}`;
     if (shape)
-      content += `<svg viewBox="0 0 ${w} ${h}" fill="none" stroke="#fa6036" stroke-linecap="round" stroke-linejoin="round" class="shape ${cls}">${shape}</svg>`;
-    content += `<button class="pin ${cls}" style="left:clamp(14px,${m.x * 100}%,100% - 14px);top:clamp(14px,${m.y * 100}%,100% - 14px)" aria-label="Comment ${n}" ${id ? `data-do="pin" data-id="${id}"` : "disabled"}>${n}</button>`;
+      content += `<svg viewBox="0 0 ${w} ${h}" fill="none" stroke="#ff5648" stroke-linecap="round" stroke-linejoin="round" class="shape ${cls}">${shape}</svg>`;
+    content += `<button class="pin ${cls}" style="left:clamp(14px,${m.x * 100}%,100% - 14px);top:clamp(14px,${m.y * 100}%,100% - 14px)" aria-label="Comment ${n}" ${id ? `data-do="editNote" data-id="${id}"` : "disabled"}>${n}</button>`;
   };
   feature.comments.forEach((c, i) => {
     if (c.mark && c.image === image.id) add(c.mark, i + 1, c.id, c.resolved);
@@ -130,9 +131,14 @@ function drawRail() {
     .map((c, i) => {
       const source = feature.images.find((s) => s.id === c.image);
       return `<article id="note-${c.id}" class="note ${c.resolved ? "resolved" : ""} ${c.id === focusNote ? "focused" : ""}">
-    <div class="row"><button data-do="jump" data-id="${c.id}" class="plain noteLabel"><b>${i + 1}</b>${attr(source?.label || "Feature")}</button>
+    <div class="row"><div class="noteLabel">
+      <button data-do="editNote" data-id="${c.id}" class="plain" aria-label="${closed() ? "View" : "Edit"} comment ${i + 1}"><b>${i + 1}</b></button>
+      ${source ? btn("jump", null, source.label, "plain note-source", "Show " + source.label, `data-id="${c.id}"`) : "<small>Feature</small>"}
+    </div>
     ${closed() ? "" : btn("resolve", c.resolved ? "rotate-ccw" : "check", c.resolved ? "Reopen" : "Resolve", "plain compact", "", `data-id="${c.id}" data-resolved="${c.resolved ? 1 : 0}"`)}</div>
-    <p>${attr(c.message)}</p></article>`;
+    <p>${attr(c.message)}</p>
+    ${btn("editNote", null, closed() ? "View comment" : "Edit", "plain edit-link", "", `data-id="${c.id}"`)}
+    ${c.version ? "<small>Edited</small>" : ""}</article>`;
     })
     .join("");
   const last = decisions[0];
@@ -207,12 +213,47 @@ actions.jump = (el) => {
   drawRail();
   $("#note-" + focusNote)?.scrollIntoView({ block: "nearest" });
 };
-actions.pin = (el) => {
-  focusNote = +el.dataset.id;
-  drawMarks();
-  drawRail();
-  actions.feedback();
-  $("#note-" + focusNote)?.scrollIntoView({ block: "nearest" });
+actions.editNote = (el) => {
+  const index = feature.comments.findIndex((note) => note.id === +el.dataset.id);
+  if (index < 0) return;
+  const note = feature.comments[index];
+  const title = "Comment " + (index + 1);
+  const details = note.version ? '<details id="prior-text"><summary>Previous versions</summary></details>' : "";
+  if (closed()) {
+    show(title, `<p class="note-text">${attr(note.message)}</p>${details}<p>This review is read only.</p>`);
+  } else {
+    form(
+      "Edit comment " + (index + 1),
+      `<label>Feedback<textarea name="message" maxlength="6000" rows="5" required>${attr(note.message)}</textarea></label>
+       ${note.resolved ? "<small>This comment will stay resolved.</small>" : ""}${details}`,
+      "Save changes",
+      async ({ message }, fields) => {
+        const text = message.trim();
+        if (!text) throw Error("Enter a comment before saving.");
+        if (text !== note.message) {
+          await api("comments/" + note.id, { message: text, version: note.version }, "PATCH");
+          focusNote = note.id;
+          await sync();
+          $("#note-" + note.id)?.scrollIntoView({ block: "nearest" });
+          notify("Comment updated");
+        }
+        if (fields.isConnected) modal.close();
+      },
+    );
+    $("#fields textarea").focus();
+  }
+  const history = $("#prior-text");
+  if (history) history.ontoggle = async () => {
+    if (!history.open || history.dataset.loaded) return;
+    history.dataset.loaded = "1";
+    try {
+      const versions = await api("comments/" + note.id + "/history");
+      for (const v of versions)
+        history.insertAdjacentHTML("beforeend", `<p class="note-text"><small>Edited ${dateLabel(v.edited)}</small><br>${attr(v.message)}</p>`);
+    } catch (err) {
+      history.insertAdjacentHTML("beforeend", `<p role="alert">${attr(err.message)}</p>`);
+    }
+  };
 };
 actions.unpin = () => {
   mark = null;
@@ -254,9 +295,15 @@ actions.minus = () => {
   zoom = Math.max(0.5, zoom - 0.25);
   drawCanvas();
 };
+function updatePreviewButton() {
+  const button = $('#canvas [data-do="large"]');
+  if (!button) return;
+  const expanded = document.body.classList.contains("enlarged");
+  button.title = expanded ? "Exit fullscreen" : "Enlarge preview";
+  button.setAttribute("aria-label", button.title);
+  button.innerHTML = icon(expanded ? "collapse-preview" : "maximize-2");
+}
 actions.large = () => {
   document.body.classList.toggle("enlarged");
+  updatePreviewButton();
 };
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !modal.open) document.body.classList.remove("enlarged");
-});

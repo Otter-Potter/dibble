@@ -1,0 +1,67 @@
+"use strict";
+
+function pendingReviews(p) {
+  return p.builds.filter((b) => b.status === "pending");
+}
+
+function projectCard(p) {
+  const pending = pendingReviews(p);
+  const next = pending[0] || p.builds[0];
+  const href = next ? "?build=" + next.id + (pending.length ? "&next=1" : "") : "?project=" + p.slug;
+  const label = pending.length ? "Start reviewing" : next ? "Open review" : "Open project";
+  return `<article class="project-card">
+    <a href="${href}" class="project-open">
+      <div class="project-heading">${avatar(p)}
+        <div><h2>${attr(p.name)}</h2><small>${attr(p.repo || p.slug)}</small></div>
+      </div>
+      <div class="project-summary">
+        ${next ? `<div class="row wrap">${badge(next.status)}
+          ${pending.length > 1 ? `<small>+ ${pending.length - 1} more pending</small>` : ""}</div>
+          <h3>${attr(next.title)}</h3>
+          <small>${attr(next.version)} · ${next.approved} of ${next.total} approved · ${next.open} open ${next.open === 1 ? "note" : "notes"}</small>`
+          : "<h3>No reviews yet</h3><p>Add your first build or connect an agent to submit it.</p>"}
+      </div>
+      <span class="card-action">${label} ${icon("arrow-right", 16)}</span>
+    </a>
+    <div class="project-links">
+      <a href="?project=${p.slug}&new=1">${icon("plus", 16)}New review</a>
+      <a href="?project=${p.slug}&setup=1">${icon("terminal", 16)}Connect an agent</a>
+    </div>
+  </article>`;
+}
+
+function dashboard() {
+  document.title = "Projects · Dibble";
+  const projects = [...catalog.projects].sort((a, b) =>
+    (pendingReviews(b)[0]?.id || 0) - (pendingReviews(a)[0]?.id || 0));
+  const count = projects.reduce((total, p) => total + pendingReviews(p).length, 0);
+  $("#app").innerHTML = `<main class="dashboard">
+    <nav><div class="dash-wrap row">${brand}
+      <div class="row">
+        <button class="plain" data-do="inbox">${icon("inbox")}Review queue <b class="count">${count}</b></button>
+        ${catalog.cloud ? "" : btn("logout", "log-out", "", "outline", "Sign out")}
+      </div></div></nav>
+    <div class="dash-wrap dash-content">
+      ${projects.length ? `<div class="row wrap dash-title">
+        <div><h1>Projects</h1><p>Choose a project to review its latest work.</p></div>
+        ${btn("newProject", "plus", "Add project", "primary")}
+      </div>
+      ${projects.length > 6 ? '<input type="search" id="search-projects" placeholder="Find a project" aria-label="Find a project">' : ""}
+      <div class="project-grid">${projects.map(projectCard).join("")}</div>
+      <p hidden id="no-projects" role="status">No projects match your search.</p>`
+      : `<section class="first-project">
+        ${icon("layers", 44)}<h1>Add your first project</h1>
+        <p>${catalog.githubPicker ? "Choose a GitHub repository or enter a project manually." : "Start with a project name and add a test link or screenshots."} You can connect an agent after setup.</p>
+        ${btn("newProject", "plus", "Add project", "primary")}
+      </section>`}
+    </div></main>`;
+  const search = $("#search-projects");
+  if (search) search.oninput = () => {
+    const term = search.value.trim().toLowerCase();
+    $$(".project-card").forEach((card, i) => {
+      const p = projects[i];
+      card.hidden = ![p.name, p.repo, p.slug].join(" ").toLowerCase().includes(term);
+    });
+    $("#no-projects").hidden = !!$(".project-card:not([hidden])");
+  };
+}

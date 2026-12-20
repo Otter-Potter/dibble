@@ -1,4 +1,5 @@
 const glyphs = {
+  "collapse-preview": '<path d="m21 3-7 7m0-6v6h6M3 21l7-7m0 6v-6H4"/>',
   "arrow-left": '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
   "arrow-right": '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
   archive:

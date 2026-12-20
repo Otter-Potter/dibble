@@ -23,10 +23,10 @@ function form(title, body, submit, save, accent = "primary") {
 function entry(title, name, placeholder = "", props = "") {
   return `<label>${title}<input name="${name}" placeholder="${attr(placeholder)}" ${props}></label>`;
 }
-actions.newProject = () => {
+function projectForm(repo = "") {
   form(
     "Add a project",
-    `<p>Connect a repository or start with a name and add screenshots here.</p>
+    `${catalog.githubPicker ? btn("newProject", "arrow-left", repo ? "Change repository" : "Choose from GitHub", "plain") : ""}
     ${entry("Project name", "name", "My project", "required maxlength=120")}
     ${entry("Project ID", "slug", "my-project", 'required maxlength="63" pattern="[a-z0-9][a-z0-9\\-]*"')}
     ${entry("GitHub repository <small>Optional</small>", "repo", "owner/repository")}
@@ -47,7 +47,20 @@ actions.newProject = () => {
         .replace(/(^-|-$)/g, "")
         .slice(0, 63);
   };
-};
+  if (repo) {
+    const name = $("[name=name]");
+    $("[name=repo]").value = repo;
+    name.value = repo.split("/")[1].replace(/[._-]+/g, " ").trim()
+      .replace(/\b[a-z]/g, (letter) => letter.toUpperCase()) || repo.split("/")[1];
+    name.dispatchEvent(new Event("input"));
+    const base = slug.value.replace(/-$/, "") || "project";
+    let candidate = base;
+    for (let i = 2; catalog.projects.some((p) => p.slug === candidate); i++)
+      candidate = base.slice(0, 62 - String(i).length) + "-" + i;
+    slug.value = candidate;
+  }
+  modal.scrollTop = 0;
+}
 function featureFields() {
   return `<fieldset><legend>Feature</legend>
     ${entry("Feature name", "feature", "What changed?", "required maxlength=120")}

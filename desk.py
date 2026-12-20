@@ -1,5 +1,6 @@
 """Dibble. Self-hosted entry point with an explicit reviewer owner allowlist."""
 
+import asyncio
 import base64
 import hashlib
 import html
@@ -11,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from reviewer_auth import PROVIDERS, configured, identity
+from reviewer_auth import PROVIDERS, RepositoryAccess, configured, identity
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -25,6 +26,7 @@ from model import (
     ROOT,
     Build,
     Comment,
+    CommentEdit,
     Decision,
     Project,
     Release,
@@ -57,6 +59,14 @@ def create(directory=None, *, cloud=False, settings=None):
     config = os.environ if settings is None else settings
     base = config.get("REVIEW_URL", "").rstrip("/")
     logins = {} if cloud else configured(config)
+    providers = {name: login for name, login in logins.items() if login.owners}
+    repositories = RepositoryAccess()
+
+    async def expire_accounts():
+        while True:
+            await asyncio.sleep(60)
+            repositories.expire(now())
+
     reviewers = {f"owner:{name}:{uid}" for name, login in logins.items() for uid in login.owners}
     publisher = config.get("PUBLISHER_TOKEN", "")
     github = config.get("REVIEW_GITHUB_TOKEN", "")
@@ -76,7 +86,12 @@ def create(directory=None, *, cloud=False, settings=None):
     @asynccontextmanager
     async def lifespan(_app):
         async with mcp.session_manager.run():
-            yield
+            async with asyncio.TaskGroup() as tasks:
+                expiry = tasks.create_task(expire_accounts())
+                try:
+                    yield
+                finally:
+                    expiry.cancel()
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
     app.state.database = path
@@ -208,7 +223,7 @@ def create(directory=None, *, cloud=False, settings=None):
         query = "?" + html.escape(urlencode({"agent": agent})) if agent else ""
         links = [
             f'<a class="btn primary" href="/auth/{name}{query}">Sign in with {PROVIDERS[name].label}</a>'
-            for name in logins
+            for name in providers
         ]
         template = (ROOT / "web/login.html").read_text()
         return Response(template.replace("<!-- providers -->", "".join(links)), media_type="text/html")
@@ -222,24 +237,50 @@ def create(directory=None, *, cloud=False, settings=None):
     def login(provider: str, agent: str = "", db=Depends(database, scope="function")):
         if cloud:
             return RedirectResponse("/review/")
+        if provider not in providers:
+            raise HTTPException(404, "Sign-in unavailable.")
+        return start(provider, agent, db, "flow:" + provider)
+
+    @app.post("/desk/github/connect", dependencies=[Depends(owner, scope="function")])
+    def link(request: Request, private: bool = False, db=Depends(database, scope="function")):
+        if "github" not in logins:
+            raise HTTPException(404, "GitHub is unavailable.")
+        mode = "private" if private else "public"
+        return start("github", "", db, f"link:{mode}:" + digest(request.cookies[COOKIE]))
+
+    @app.get("/desk/github/repos", dependencies=[Depends(owner, scope="function")])
+    def repo_page(request: Request, page: int = 1):
+        if cloud or page < 1 or page > 10000:
+            raise HTTPException(400, "Invalid repository request.")
+        return repositories.list_page(digest(request.cookies[COOKIE]), page, now())
+
+    @app.delete("/desk/github/connect", dependencies=[Depends(owner, scope="function")])
+    def unlink(request: Request):
+        repositories.forget(digest(request.cookies.get(COOKIE, "")))
+        return {"ok": True}
+
+    def start(provider, agent, db, kind):
         if provider not in logins:
             raise HTTPException(404, "Sign-in unavailable.")
         spec = PROVIDERS[provider]
         state = secrets.token_urlsafe(32)
         db.execute("DELETE FROM sessions WHERE expiry<=?", (now(),))
         db.execute("INSERT INTO sessions VALUES (?,?,?)",
-                   (digest(state), now() + 600, "flow:" + provider))
+                   (digest(state), now() + 600, kind))
         params = dict(client_id=logins[provider].client, redirect_uri=base + spec.callback,
                       response_type="code", state=state)
         if spec.scope:
             params["scope"] = spec.scope
+        if kind.startswith("link:private:"):
+            params["scope"] = "repo"
         verifier = None
         if provider in ("github", "google"):
             verifier = secrets.token_urlsafe(48)
             challenge = hashlib.sha256(verifier.encode()).digest()
             params.update(code_challenge=base64.urlsafe_b64encode(challenge).decode().rstrip("="),
                           code_challenge_method="S256")
-        result = RedirectResponse(spec.authorize + "?" + urlencode(params))
+        url = spec.authorize + "?" + urlencode(params)
+        result = JSONResponse({"url": url}) if kind.startswith("link:") else RedirectResponse(url)
         if verifier:
             result.set_cookie(VERIFIER, verifier, secure=True, httponly=True, samesite="lax", max_age=600)
         if (
@@ -260,30 +301,50 @@ def create(directory=None, *, cloud=False, settings=None):
         request: Request, code: str = "", state: str = "", db=Depends(database, scope="function")
     ):
         provider = request.path_params.get("provider", "discord")
+        key = digest(request.cookies.get(COOKIE, ""))
         verifier = request.cookies.get(VERIFIER) if provider != "discord" else None
         if (
             provider not in logins
             or request.url.path != PROVIDERS[provider].callback
             or (provider != "discord" and not verifier)
             or not state
-            or not code
             or state != request.cookies.get(FLOW)
-            or not db.execute(
-                "DELETE FROM sessions WHERE digest=? AND kind=? AND expiry>?",
-                (digest(state), "flow:" + provider, now()),
-            ).rowcount
         ):
             raise HTTPException(403, "This sign-in has expired. Go back and sign in again.")
+        flow = db.execute(
+            "DELETE FROM sessions WHERE digest=? AND expiry>? AND (kind=? OR kind IN (?,?)) RETURNING kind",
+            (digest(state), now(), "flow:" + provider,
+             "link:public:" + key if provider == "github" else "",
+             "link:private:" + key if provider == "github" else ""),
+        ).fetchone()
         db.commit()
+        if not flow:
+            raise HTTPException(403, "This sign-in has expired. Go back and sign in again.")
+        linking = flow["kind"].startswith("link:")
+        if linking and not session(db, request):
+            raise HTTPException(403, "Sign in again before connecting GitHub.")
+        private = flow["kind"].startswith("link:private:")
         try:
-            uid = identity(provider, logins[provider], code, base, verifier)
+            if not code:
+                raise ValueError
+            uid, account = identity(provider, logins[provider], code, base, verifier, private=private)
         except (KeyError, TypeError, ValueError, AttributeError, httpx.HTTPError):
+            if linking:
+                return RedirectResponse("/review/?add=cancelled")
             raise HTTPException(403, "Could not verify this account. Please sign in again.") from None
+        if linking:
+            repositories.remember(key, account, now())
+            result = RedirectResponse("/review/?add=github")
+            result.delete_cookie(VERIFIER, secure=True, httponly=True)
+            result.delete_cookie(FLOW, secure=True, httponly=True)
+            return result
         if uid not in logins[provider].owners:
             raise HTTPException(403, "This account does not have review access.")
         value = secrets.token_urlsafe(36)
         db.execute("INSERT INTO sessions VALUES (?,?,?)",
                    (digest(value), now() + 86400 * 7, f"owner:{provider}:{uid}"))
+        if account:
+            repositories.remember(digest(value), account, now())
         ticket = request.cookies.get(AGENT)
         result = RedirectResponse(
             "/connect/allow?" + urlencode({"ticket": ticket}) if ticket else "/review/"
@@ -299,6 +360,7 @@ def create(directory=None, *, cloud=False, settings=None):
     @app.post("/logout", dependencies=[Depends(owner, scope="function")])
     def logout(request: Request, db=Depends(database, scope="function")):
         db.execute("DELETE FROM sessions WHERE digest=?", (digest(request.cookies.get(COOKIE, "")),))
+        repositories.forget(digest(request.cookies.get(COOKIE, "")))
         result = JSONResponse({"ok": True})
         result.delete_cookie(COOKIE, secure=True, httponly=True)
         return result
@@ -314,7 +376,8 @@ def create(directory=None, *, cloud=False, settings=None):
         )
         for p in projects:
             p["builds"] = summaries(db, p["slug"])
-        return {"projects": projects, "github": bool(github), "cloud": cloud, "origin": base}
+        return {"projects": projects, "github": bool(github), "cloud": cloud, "origin": base,
+                "githubPicker": "github" in logins and scope == "owner:"}
 
     @app.post("/desk/projects")
     def add(p: Project, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")):
@@ -378,6 +441,28 @@ def create(directory=None, *, cloud=False, settings=None):
             (fid, item.image, item.mark.model_dump_json() if item.mark else None, item.message, now()),
         )
         return {"id": cursor.lastrowid, "build": b["id"]}
+
+    @app.patch("/desk/comments/{cid}", dependencies=[Depends(owner, scope="function")])
+    def edit_comment(cid: int, item: CommentEdit, db=Depends(database, scope="function")):
+        fid = one(db, "SELECT feature FROM comments WHERE id=?", cid)["feature"]
+        mutable(db, fid)
+        previous = one(db, "SELECT message FROM comments WHERE id=?", cid)["message"]
+        version = one(db, "SELECT count(*) AS n FROM comment_edits WHERE comment=?", cid)["n"]
+        if version != item.version:
+            raise HTTPException(409, "This comment changed. Copy your draft and refresh before editing.")
+        if previous != item.message:
+            db.execute(
+                "INSERT INTO comment_edits(comment,version,message,edited) VALUES(?,?,?,?)",
+                (cid, version, previous, now()),
+            )
+            db.execute("UPDATE comments SET message=? WHERE id=?", (item.message, cid))
+            version += 1
+        return {"id": cid, "version": version}
+
+    @app.get("/desk/comments/{cid}/history", dependencies=[Depends(owner, scope="function")])
+    def comment_history(cid: int, db=Depends(database, scope="function")):
+        one(db, "SELECT id FROM comments WHERE id=?", cid)
+        return rows(db, "SELECT message,edited FROM comment_edits WHERE comment=? ORDER BY version DESC", cid)
 
     @app.post("/desk/comments/{cid}", dependencies=[Depends(owner, scope="function")])
     def resolve(cid: int, item: Resolve, db=Depends(database, scope="function")):
@@ -497,9 +582,9 @@ def create(directory=None, *, cloud=False, settings=None):
         @app.get("/connect/allow")
         def consent(request: Request, ticket: str, db=Depends(database, scope="function")):
             if not session(db, request):
-                if len(logins) > 1:
+                if len(providers) > 1:
                     return chooser(ticket)
-                return RedirectResponse(f"/auth/{next(iter(logins))}?" + urlencode({"agent": ticket}))
+                return RedirectResponse(f"/auth/{next(iter(providers))}?" + urlencode({"agent": ticket}))
             return consent_screen(db, ticket)
 
         @app.post("/desk/consent", dependencies=[Depends(owner, scope="function")])

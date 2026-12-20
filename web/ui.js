@@ -31,7 +31,7 @@ const dateLabel = (t) =>
   new Date(t * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 const brand = `<a class="brand" href="/review/"><img alt="" width="32" height="32" src="/review-static/mark.svg">Dibble</a>`;
 const avatar = (p) =>
-  `<span class="avatar" style="--h:${[...p.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 360}">${attr(
+  `<span class="avatar" style="--h:${[...p.name].reduce((n, c) => n + c.charCodeAt(0), 0) % 44 + 4}">${attr(
     p.name
       .split(/\s+/)
       .slice(0, 2)
@@ -151,12 +151,11 @@ actions.history = () =>
       .join("") || "<p>No reviews yet.</p>",
   );
 function sidebar() {
-  const active = catalog.projects
-    .flatMap((p) => p.builds)
-    .filter((b) => !b.archived && !b.released && b.status === "pending").length;
+  const active = catalog.projects.flatMap(pendingReviews).length;
   const progress = build?.features.filter((f) => f.status === "approved").length;
   return `<aside id="side"><div class="logoRow">${brand}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">
+    <a class="plain left btn" href="/review/">${icon("layers")}Project dashboard</a>
     ${project ? `<button class="switcher" data-do="projects">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
     <button class="plain left" data-do="inbox">${icon("inbox")}Review queue<b class="count">${active}</b></button>
     ${project ? btn("history", "history", "Build history", "plain left") + btn("newBuild", "plus", "New review", "plain left") : ""}
@@ -261,6 +260,7 @@ async function sync() {
 }
 async function loadReview() {
   catalog = await api("projects");
+  if (!query.has("project") && !query.has("build") && !query.has("setup")) return dashboard();
   const bid = +query.get("build");
   project =
     catalog.projects.find((p) => p.builds.some((b) => b.id === bid)) ||
@@ -273,11 +273,20 @@ async function loadReview() {
     return;
   }
   build = await api("builds/" + b);
-  choose(build.features.find((f) => f.id === +query.get("feature")) || build.features[0], true);
+  const requested = build.features.find((f) => f.id === +query.get("feature"));
+  const pending = query.get("next") === "1" && !closed() && build.features.find((f) => f.status === "pending");
+  choose(requested || pending || build.features[0], true);
 }
 window.addEventListener("DOMContentLoaded", () =>
   loadReview()
     .then(() => {
+      if (query.has("add") && catalog.githubPicker) {
+        history.replaceState(null, "", "/review/");
+        actions.newProject();
+        query.delete("add");
+        return;
+      }
+      if (query.get("new") === "1" && project?.slug === query.get("project")) return actions.newBuild();
       if (query.get("setup") === "1") return actions.connect();
     })
     .catch((e) => {
@@ -286,5 +295,8 @@ window.addEventListener("DOMContentLoaded", () =>
     }),
 );
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !modal.open) document.body.classList.remove("drawer", "feedback", "enlarged");
+  if (e.key === "Escape" && !modal.open) {
+    document.body.classList.remove("drawer", "feedback", "enlarged");
+    updatePreviewButton();
+  }
 });

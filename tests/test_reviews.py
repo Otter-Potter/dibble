@@ -196,3 +196,26 @@ class Desk(unittest.TestCase):
             self.post("/desk/builds/1/github", dict(revision="c" * 40))
             self.post("/desk/builds/1/github", dict(revision="c" * 40), 409)
             self.assertEqual(c.post.call_count, 1)
+
+    def test_edit_comment_history_and_locks(self):
+        mark = dict(kind="pin", x=0.3, y=0.2, endX=0.3, endY=0.2)
+        self.post("/desk/features/1/comments", dict(image=1, message="Original", mark=mark))
+        path = "/desk/comments/1"
+        self.post(path, {"resolved": True})
+        before = self.client.get("/desk/builds/1").json()["features"][0]["comments"][0]
+        edit = dict(message="Revised", version=0)
+        headers = {**WRITE, "Authorization": "Bearer " + PUBLISHER}
+        self.assertEqual(self.anonymous.patch(path, json=edit, headers=headers).status_code, 403)
+        self.assertEqual(self.anonymous.get(path + "/history", headers=headers).status_code, 403)
+        self.assertEqual(self.client.patch(path, json=dict(edit, message=" ")).status_code, 422)
+        self.assertEqual(self.client.patch(path, json=edit).status_code, 200)
+        self.assertEqual(self.client.patch(path, json=edit).status_code, 409)
+        data = self.client.get("/desk/builds/1").json()
+        self.assertEqual(data["features"][0]["comments"][0], dict(before, message="Revised", version=1))
+        self.assertIn("Revised", data["report"])
+        self.assertNotIn("Original", data["report"])
+        self.assertEqual(self.client.get(path + "/history").json()[0]["message"], "Original")
+        for fid in [1, 2]:
+            self.post(f"/desk/features/{fid}/decision", dict(status="approved", revision="c" * 40))
+        self.post("/desk/builds/1/released", dict(revision="c" * 40))
+        self.assertEqual(self.client.patch(path, json=dict(message="Late", version=1)).status_code, 409)
