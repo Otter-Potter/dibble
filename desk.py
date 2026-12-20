@@ -1,5 +1,8 @@
-"""Dibble. Self-hosted entry point with an explicit Discord owner allowlist."""
+"""Dibble. Self-hosted entry point with an explicit reviewer owner allowlist."""
 
+import base64
+import hashlib
+import html
 import os
 import secrets
 import sqlite3
@@ -8,6 +11,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import httpx
+from reviewer_auth import PROVIDERS, configured, identity
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -41,7 +45,7 @@ from onboarding import setup_bundle, setup_info, skill_bundle
 COOKIE = "__Host-review"
 FLOW = "__Host-review-start"
 AGENT = "__Host-review-agent"
-DISCORD = "https://discord.com/api/v10"
+VERIFIER = "__Host-review-verifier"
 MAX_BODY = 48_000_000
 
 
@@ -52,15 +56,12 @@ def problem(status, detail):
 def create(directory=None, *, cloud=False, settings=None):
     config = os.environ if settings is None else settings
     base = config.get("REVIEW_URL", "").rstrip("/")
-    client = config.get("DISCORD_CLIENT_ID")
-    secret = config.get("DISCORD_CLIENT_SECRET")
-    owners = set(config.get("DISCORD_OWNERS", "").replace(" ", "").split(",")) - {""}
+    logins = {} if cloud else configured(config)
+    reviewers = {f"owner:{name}:{uid}" for name, login in logins.items() for uid in login.owners}
     publisher = config.get("PUBLISHER_TOKEN", "")
     github = config.get("REVIEW_GITHUB_TOKEN", "")
     if not base or urlsplit(check_url(base)).path or urlsplit(base).query or urlsplit(base).fragment:
         raise RuntimeError("Configure REVIEW_URL as the HTTPS origin of your review site.")
-    if not cloud and not (client and secret and owners and all(x.isdecimal() for x in owners)):
-        raise RuntimeError("Configure the Discord application and at least one Discord owner ID.")
     if publisher and len(publisher) < 32:
         raise RuntimeError("Use a randomly generated publisher token with at least 32 characters.")
     directory = Path(directory or config.get("DATA_DIR", ROOT / "data"))
@@ -153,13 +154,10 @@ def create(directory=None, *, cloud=False, settings=None):
         if cloud:
             return True  # Only the separate, private Cloud launcher supplies this argument.
         value = request.cookies.get(COOKIE, "")
-        return bool(
-            value
-            and db.execute(
-                "SELECT 1 FROM sessions WHERE kind='owner' AND digest=? AND expiry>?",
-                (digest(value), now()),
-            ).fetchone()
-        )
+        row = value and db.execute(
+            "SELECT kind FROM sessions WHERE digest=? AND expiry>?", (digest(value), now())
+        ).fetchone()
+        return bool(row and row["kind"] in reviewers)
 
     def auth(request: Request, db=Depends(database, scope="function")):
         bearer = request.headers.get("authorization", "")
@@ -206,27 +204,44 @@ def create(directory=None, *, cloud=False, settings=None):
         def main():
             return RedirectResponse("/review/")
 
+    def chooser(agent=""):
+        query = "?" + html.escape(urlencode({"agent": agent})) if agent else ""
+        links = [
+            f'<a class="btn primary" href="/auth/{name}{query}">Sign in with {PROVIDERS[name].label}</a>'
+            for name in logins
+        ]
+        template = (ROOT / "web/login.html").read_text()
+        return Response(template.replace("<!-- providers -->", "".join(links)), media_type="text/html")
+
     @app.get("/review/")
     def home(request: Request, db=Depends(database, scope="function")):
         if not session(db, request):
-            return FileResponse(ROOT / "web/login.html")
+            return chooser()
         return FileResponse(ROOT / "web/index.html")
 
-    @app.get("/auth/discord")
-    def login(request: Request, agent: str = "", db=Depends(database, scope="function")):
+    def login(provider: str, agent: str = "", db=Depends(database, scope="function")):
         if cloud:
             return RedirectResponse("/review/")
+        if provider not in logins:
+            raise HTTPException(404, "Sign-in unavailable.")
+        spec = PROVIDERS[provider]
         state = secrets.token_urlsafe(32)
         db.execute("DELETE FROM sessions WHERE expiry<=?", (now(),))
-        db.execute("INSERT INTO sessions VALUES (?,?,'flow')", (digest(state), now() + 600))
-        params = dict(
-            client_id=client,
-            redirect_uri=base + "/auth/return",
-            response_type="code",
-            scope="identify",
-            state=state,
-        )
-        result = RedirectResponse("https://discord.com/oauth2/authorize?" + urlencode(params))
+        db.execute("INSERT INTO sessions VALUES (?,?,?)",
+                   (digest(state), now() + 600, "flow:" + provider))
+        params = dict(client_id=logins[provider].client, redirect_uri=base + spec.callback,
+                      response_type="code", state=state)
+        if spec.scope:
+            params["scope"] = spec.scope
+        verifier = None
+        if provider in ("github", "google"):
+            verifier = secrets.token_urlsafe(48)
+            challenge = hashlib.sha256(verifier.encode()).digest()
+            params.update(code_challenge=base64.urlsafe_b64encode(challenge).decode().rstrip("="),
+                          code_challenge_method="S256")
+        result = RedirectResponse(spec.authorize + "?" + urlencode(params))
+        if verifier:
+            result.set_cookie(VERIFIER, verifier, secure=True, httponly=True, samesite="lax", max_age=600)
         if (
             agent
             and len(agent) == 48
@@ -239,59 +254,47 @@ def create(directory=None, *, cloud=False, settings=None):
         result.set_cookie(FLOW, state, secure=True, httponly=True, samesite="lax", max_age=600)
         return result
 
+    @app.get("/auth/{provider}/return")
     @app.get("/auth/return")
     def finish(
         request: Request, code: str = "", state: str = "", db=Depends(database, scope="function")
     ):
+        provider = request.path_params.get("provider", "discord")
+        verifier = request.cookies.get(VERIFIER) if provider != "discord" else None
         if (
-            cloud
+            provider not in logins
+            or request.url.path != PROVIDERS[provider].callback
+            or (provider != "discord" and not verifier)
             or not state
             or not code
             or state != request.cookies.get(FLOW)
             or not db.execute(
-                "DELETE FROM sessions WHERE digest=? AND kind='flow' AND expiry>?",
-                (digest(state), now()),
+                "DELETE FROM sessions WHERE digest=? AND kind=? AND expiry>?",
+                (digest(state), "flow:" + provider, now()),
             ).rowcount
         ):
             raise HTTPException(403, "This sign-in has expired. Go back and sign in again.")
         db.commit()
         try:
-            token = (
-                httpx.post(
-                    DISCORD + "/oauth2/token",
-                    data=dict(
-                        client_id=client,
-                        client_secret=secret,
-                        code=code,
-                        grant_type="authorization_code",
-                        redirect_uri=base + "/auth/return",
-                    ),
-                    timeout=10,
-                )
-                .raise_for_status()
-                .json()["access_token"]
-            )
-            uid = (
-                httpx.get(
-                    DISCORD + "/users/@me", headers={"Authorization": "Bearer " + token}, timeout=10
-                )
-                .raise_for_status()
-                .json()["id"]
-            )
-        except (KeyError, ValueError, httpx.HTTPError):
-            raise HTTPException(403, "Discord could not verify this account.") from None
-        if uid not in owners:
+            uid = identity(provider, logins[provider], code, base, verifier)
+        except (KeyError, TypeError, ValueError, AttributeError, httpx.HTTPError):
+            raise HTTPException(403, "Could not verify this account. Please sign in again.") from None
+        if uid not in logins[provider].owners:
             raise HTTPException(403, "This account does not have review access.")
         value = secrets.token_urlsafe(36)
-        db.execute("INSERT INTO sessions VALUES (?,?,'owner')", (digest(value), now() + 86400 * 7))
+        db.execute("INSERT INTO sessions VALUES (?,?,?)",
+                   (digest(value), now() + 86400 * 7, f"owner:{provider}:{uid}"))
         ticket = request.cookies.get(AGENT)
         result = RedirectResponse(
             "/connect/allow?" + urlencode({"ticket": ticket}) if ticket else "/review/"
         )
         result.delete_cookie(AGENT, secure=True, httponly=True)
+        result.delete_cookie(VERIFIER, secure=True, httponly=True)
         result.delete_cookie(FLOW, secure=True, httponly=True)
         result.set_cookie(COOKIE, value, secure=True, httponly=True, samesite="lax", max_age=86400 * 7)
         return result
+
+    app.get("/auth/{provider}")(login)
 
     @app.post("/logout", dependencies=[Depends(owner, scope="function")])
     def logout(request: Request, db=Depends(database, scope="function")):
@@ -494,7 +497,9 @@ def create(directory=None, *, cloud=False, settings=None):
         @app.get("/connect/allow")
         def consent(request: Request, ticket: str, db=Depends(database, scope="function")):
             if not session(db, request):
-                return RedirectResponse("/auth/discord?" + urlencode({"agent": ticket}))
+                if len(logins) > 1:
+                    return chooser(ticket)
+                return RedirectResponse(f"/auth/{next(iter(logins))}?" + urlencode({"agent": ticket}))
             return consent_screen(db, ticket)
 
         @app.post("/desk/consent", dependencies=[Depends(owner, scope="function")])

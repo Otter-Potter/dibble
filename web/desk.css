@@ -935,7 +935,9 @@ body.sign {
 .signin svg {
   color: var(--accent);
 }
-.signin button {
+.signin .btn {
+  width: 100%;
+  min-height: 46px;
   margin: 4px 0;
 }
 @media (min-width: 1550px) {

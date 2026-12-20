@@ -55,7 +55,7 @@ class Desk(unittest.TestCase):
         self.client = self.enterContext(TestClient(self.app, base_url=URL, headers=WRITE))
         with sqlite3.connect(self.app.state.database) as db:
             db.execute(
-                "INSERT INTO sessions VALUES (?,?,?)", (digest("test-owner"), now() + 300, "owner")
+                "INSERT INTO sessions VALUES (?,?,?)", (digest("test-owner"), now() + 300, "owner:discord:123456")
             )
         self.client.cookies.set(COOKIE, "test-owner")
         self.post("/desk/projects", PROJ)

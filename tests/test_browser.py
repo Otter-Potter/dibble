@@ -26,6 +26,8 @@ class Browser(unittest.TestCase):
     def setUp(self):
         env = {
             "REVIEW_URL": URL,
+            "GITHUB_CLIENT_ID": "test", "GITHUB_CLIENT_SECRET": "test", "GITHUB_OWNERS": "2",
+            "GOOGLE_CLIENT_ID": "test", "GOOGLE_CLIENT_SECRET": "test", "GOOGLE_OWNERS": "a@example.org",
             "DISCORD_OWNERS": "1",
             "DISCORD_CLIENT_ID": "unit",
             "DISCORD_CLIENT_SECRET": "test",
@@ -34,7 +36,7 @@ class Browser(unittest.TestCase):
         self.http = self.enterContext(TestClient(app, base_url=URL))
         with sqlite3.connect(app.state.database) as db:
             db.execute(
-                "INSERT INTO sessions VALUES (?,?,?)", (digest("browser-test"), now() + 60, "owner")
+                "INSERT INTO sessions VALUES (?,?,?)", (digest("browser-test"), now() + 60, "owner:discord:1")
             )
         self.http.cookies.set(COOKIE, "browser-test")
         headers = {"X-Review": "1"}
@@ -63,7 +65,17 @@ class Browser(unittest.TestCase):
         self.addCleanup(self.browser.close)
         self.errors = []
 
-    def page(self, width):
+    def test_sign_in(self):
+        self.http.cookies.clear()
+        for width in (320, 768, 1440):
+            page = self.page(width, ".signin")
+            for label in ("Discord", "GitHub", "Google"):
+                link = page.get_by_role("link", name="Sign in with " + label)
+                self.assertTrue(link.is_visible())
+                self.assertEqual(link.get_attribute("href"), "/auth/" + label.lower())
+            page.close()
+
+    def page(self, width, target="#paper img"):
         page = self.browser.new_page(
             viewport={"width": width, "height": 844}, has_touch=True, is_mobile=width < 700
         )
@@ -82,7 +94,7 @@ class Browser(unittest.TestCase):
         page.route("**/*", intercept)
         page.on("pageerror", lambda err: self.errors.append(str(err)))
         page.goto(URL + "/review/")
-        page.locator("#paper img").wait_for()
+        page.locator(target).wait_for()
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
         return page
 

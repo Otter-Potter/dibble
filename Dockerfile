@@ -4,7 +4,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --disable-pip-version-check --no-cache-dir -r requirements.txt \
     && mkdir /data && chown 10001:10001 /data && chmod 700 /data
-COPY desk.py onboarding.py agent_auth.py agent_tools.py backup.py model.py review.py schema.sql LICENSE ./
+COPY desk.py reviewer_auth.py onboarding.py agent_auth.py agent_tools.py backup.py model.py review.py schema.sql LICENSE ./
 COPY skills/ skills/
 COPY web/ web/
 RUN chmod -R a+rX /app

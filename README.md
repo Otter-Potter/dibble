@@ -12,9 +12,23 @@ Dibble is an open source AI project review system. It gives you a private, self-
 
 Use a dedicated HTTPS hostname and a recent Docker Compose installation. One installation is for one trusted team. All authorised reviewers can see every project.
 
-1. Point the hostname to the server. Register a Discord OAuth application with a redirect URL of `https://reviews.example.org/auth/return`, replacing the example hostname. Only the `identify` scope is requested.
-2. Copy `.env.example` to `.env`, restrict the file to your account and fill in `REVIEW_HOST` (hostname only), `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` and `DISCORD_OWNERS` (comma-separated Discord user IDs, not names or server IDs). Never commit this file.
+1. Point the hostname to the server. Copy `.env.example` to `.env`, restrict access with `chmod 600 .env` and set `REVIEW_HOST` to the hostname only. Never commit this file.
+2. Configure one or more sign-in providers below. Leave unused providers blank. The server rejects incomplete configurations and empty allowlists.
 3. Choose the matching installation below. Visit the configured hostname, sign in, then select **Add project**. A new installation starts empty.
+
+### Reviewer sign-in
+
+Replace `https://reviews.example.org` with your HTTPS origin. Register each callback exactly as shown, without a trailing slash. Set the matching client ID, client secret and comma-separated owner list in the server's private environment.
+
+| Application | Callback | Settings | Allowed accounts |
+| --- | --- | --- | --- |
+| [Discord application](https://discord.com/developers/applications) under OAuth2 | `https://reviews.example.org/auth/return` | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET`, `DISCORD_OWNERS` | Numeric Discord user IDs from Developer Mode |
+| [GitHub OAuth App](https://github.com/settings/developers) | `https://reviews.example.org/auth/github/return` | `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_OWNERS` | Numeric account IDs from the `id` field at `https://api.github.com/users/USERNAME` |
+| [Google OAuth client](https://console.cloud.google.com/auth/clients) of type Web application | `https://reviews.example.org/auth/google/return` | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OWNERS` | Exact Google-verified email addresses, compared case-insensitively |
+
+Use dedicated applications. Discord requests `identify`. GitHub uses the public profile and requests no repository scopes. Issue export uses a separate token. Google requests `openid email`. Add your Google account as a test user if the consent screen is in testing. Each allowed identity has full access to all projects. Accounts are never automatically linked across providers.
+
+**Upgrading** Existing Discord settings and callbacks still work. Rebuild with your existing Compose project and volume. Reviewers must sign in again because sessions now record a provider and identity. No database migration is needed. To check each provider, use a private window, confirm the right workspace opens, sign out and verify that an unlisted account is denied.
 
 ### Server with an existing HTTPS proxy
 
@@ -115,7 +129,7 @@ Configure `REVIEW_GITHUB_TOKEN` with a fine-grained token limited to the intende
 
 ## Operations
 
-For a direct Python installation, use Python 3.12, install `requirements.txt` and set `REVIEW_URL` to the full HTTPS origin in addition to the Discord variables. The optional issue token is `REVIEW_GITHUB_TOKEN`. Start `python -m uvicorn desk:create --factory --host 127.0.0.1 --port 8787 --no-access-log` behind an HTTPS proxy. The default database location is `data/desk.sqlite3`, configurable with `DATA_DIR`.
+For a direct Python installation, use Python 3.12, install `requirements.txt` and set `REVIEW_URL` to the full HTTPS origin in addition to the configured sign-in variables. The optional issue token is `REVIEW_GITHUB_TOKEN`. Start `python -m uvicorn desk:create --factory --host 127.0.0.1 --port 8787 --no-access-log` behind an HTTPS proxy. The default database location is `data/desk.sqlite3`, configurable with `DATA_DIR`.
 
 For a portable copy when moving between servers, run the following command from your Compose directory. Pick a new filename and store it outside the repository.
 

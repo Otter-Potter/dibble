@@ -29,7 +29,7 @@ class Agents(unittest.TestCase):
         self.owner = TestClient(self.app, base_url=URL, headers=WRITE)
         self.addCleanup(self.owner.close)
         with sqlite3.connect(self.app.state.database) as db:
-            db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest("login"), now() + 3600, "owner"))
+            db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest("login"), now() + 3600, "owner:discord:123456"))
         self.owner.cookies.set(COOKIE, "login")
         for project in [PROJ, dict(slug="other", name="Other")]:
             self.owner.post("/desk/projects", json=project).raise_for_status()

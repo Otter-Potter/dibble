@@ -14,3 +14,4 @@
 !agent_tools.py
 !skills/
 !skills/**
+!reviewer_auth.py
