@@ -313,6 +313,39 @@ class Browser(unittest.TestCase):
             p.close()
         self.assertFalse(self.errors)
 
+    def test_project_queue_and_comment_sidebar(self):
+        headers = {"X-Review": "1"}
+        self.http.post("/desk/projects", headers=headers, json=dict(slug="second", name="Second")).raise_for_status()
+        self.http.post("/desk/builds", headers=headers, json=dict(
+            project="second", title="Other build", version="v2", revision="a"*40,
+            features=[dict(title="Layout", summary="Check spacing")])).raise_for_status()
+        self.http.post("/desk/features/1/comments", headers=headers, json={"message": "Original"}).raise_for_status()
+        p = self.page(1440, ".dashboard", "")
+        queue = p.locator("[data-do=inbox]")
+        self.assertEqual(queue.locator(".count").inner_text(), "2")
+        queue.click()
+        self.assertEqual(p.locator("#panel a.choice").count(), 2)
+        p.locator('#panel a[href="?build=1"]').click()
+        p.locator("#paper img").wait_for()
+        self.assertEqual(queue.locator(".count").inner_text(), "1")
+        queue.click()
+        self.assertEqual(p.locator("#panel a.choice").count(), 1)
+        self.assertNotIn("Other build", p.locator("#panel").inner_text())
+        self.assertNotIn("Second", p.locator("#panel").inner_text())
+        p.keyboard.press("Escape")
+        p.locator("#comment").fill("Draft")
+        for width, selector in [(1440, ".edit-link"), (810, ".noteLabel b")]:
+            p.set_viewport_size({"width": width, "height": 844})
+            box = p.locator("#rail").bounding_box()
+            work = p.locator("#work").bounding_box()
+            p.locator(selector).click()
+            self.assertEqual(p.locator("#panel").bounding_box(), box)
+            self.assertEqual(p.locator("#work").bounding_box(), work)
+            self.assertEqual(p.locator("#fields textarea").input_value(), "Original")
+            p.keyboard.press("Escape")
+            self.assertEqual(p.locator("#comment").input_value(), "Draft")
+        self.assertFalse(self.errors)
+
     def test_dashboard_to_comment_editor(self):
         for width in [320, 810, 1440]:
             p = self.page(width, ".project-card", "")
