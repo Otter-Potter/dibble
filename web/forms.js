@@ -59,7 +59,7 @@ function projectForm(repo = "") {
       candidate = base.slice(0, 62 - String(i).length) + "-" + i;
     slug.value = candidate;
   }
-  modal.scrollTop = 0;
+  panel.scrollTop = 0;
 }
 function featureFields() {
   return `<fieldset><legend>Feature</legend>
@@ -165,7 +165,7 @@ actions.decide = (el) => {
     async (data) => {
       await api("features/" + fid + "/decision", { ...data, status: val, revision: build.revision });
       await sync();
-      modal.close();
+      actions.close();
       actions.doneFeedback();
       notify(lab[val] + " · Saved");
     },
@@ -233,7 +233,7 @@ actions.pullTargets = async () => {
     error.textContent = err.message;
     return;
   }
-  if (!modal.open || !error.isConnected) return;
+  if (!panel.isConnected || !error.isConnected) return;
   const { repo, targets, snapshot, text } = result;
   if (!targets.length) {
     error.textContent = "No open PR in " + repo + " has this exact commit at its head.";

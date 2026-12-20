@@ -34,7 +34,7 @@ python3 review.py feedback${build ? " --build " + build.id : ""}</pre>
     "Connect an agent",
     `<div class="connector">
     <div class="choice setup-project">${avatar(project)}<span>${attr(project.name)}<small>${slug}</small></span>
-    ${btn("projects", "chevrons-up-down", "", "plain", "Change project")}</div>
+    ${btn("projects", "chevrons-up-down", "", "plain", "Change project", 'popovertarget="project-menu"')}</div>
     <label for="agent-type">Which agent do you use?</label>
     <select id="agent-type">${agents.map((a) => `<option value="${a.id}" ${a.id === activeAgent ? "selected" : ""}>${attr(a.name)}</option>`).join("")}</select>
     <section id="recipe"></section>
@@ -74,7 +74,7 @@ python3 review.py feedback${build ? " --build " + build.id : ""}</pre>
     }`;
   };
   picker.onchange();
-  modal.scrollTop = 0;
+  panel.scrollTop = 0;
 };
 actions.mcpUrl = async (el) => {
   if (await copy(catalog.origin + "/mcp")) el.textContent = "URL copied";
@@ -129,6 +129,3 @@ actions.revoke = () =>
     },
     "reject",
   );
-modal.addEventListener("close", () => {
-  if (!modal.open) modal.replaceChildren();
-});

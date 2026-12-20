@@ -252,7 +252,7 @@ actions.editNote = (el) => {
           $("#note-" + note.id)?.scrollIntoView({ block: "nearest" });
           notify("Comment updated");
         }
-        if (fields.isConnected) modal.close();
+        if (fields.isConnected) actions.close();
       },
     );
     $("#fields textarea").focus();

@@ -115,7 +115,7 @@ class Browser(unittest.TestCase):
         p.locator("article.note").wait_for()
         p.locator("[data-do=doneFeedback]").tap()
         p.locator(".mobileDock [data-do=decide]").tap()
-        p.locator("#modal [data-value=changes]").tap()
+        p.locator("#panel [data-value=changes]").tap()
         p.locator("#fields button[type=submit]").tap()
         p.locator(".decision .changes").wait_for(state="attached")
         p.close()
@@ -161,6 +161,9 @@ class Browser(unittest.TestCase):
                 p.locator("header [data-do=drawer]").tap()
             p.locator("footer [data-do=connect]").tap()
             picker = p.locator("#agent-type")
+            p.get_by_role("button", name="Change project").click()
+            p.locator("#project-menu").wait_for()
+            p.keyboard.press("Escape")
             picker.select_option("claude")
             p.locator("[data-do=copySetup]").tap()
             p.get_by_text("Prompt copied", exact=True).wait_for()
@@ -174,21 +177,78 @@ class Browser(unittest.TestCase):
                 p.locator(".downloads a").last.get_attribute("href"),
                 "/desk/projects/demo/setup/claude.zip",
             )
-            self.assertTrue(p.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth"))
+            self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
             picker.select_option("chat")
             self.assertEqual(p.locator(".downloads a").count(), 0)
             p.locator("[data-do=copySetup]").tap()
             self.assertIn("Copy feedback", p.evaluate("window.copied"))
-            p.locator("#modal [data-do=close]").tap()
-            self.assertFalse(p.locator("dialog").is_visible())
+            p.locator("#panel [data-do=close]").tap()
+            self.assertFalse(p.locator("#panel").is_visible())
             p.close()
+        self.assertFalse(self.errors)
+
+    def test_navigation_panel_and_theme(self):
+        for width in (320, 1100, 1440):
+            page = self.page(width, ".dashboard", "")
+            page.get_by_role("button", name="Dark mode").click()
+            page.locator(".project-open").click()
+            page.locator("#paper img").wait_for()
+            self.assertEqual(page.locator("html").get_attribute("data-theme"), "dark")
+            for action, title in [("inbox", "Review queue"), ("history", "Build history"), ("newBuild", "New review")]:
+                if width == 320:
+                    page.locator("header [data-do=drawer]").click()
+                trigger = page.locator(f"#side [data-do={action}]")
+                trigger.click()
+                self.assertEqual(page.locator("#panel-title").inner_text(), title)
+                panel = page.locator("#panel")
+                self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
+                if width > 1040:
+                    self.assertEqual(panel.bounding_box()["x"], page.locator("#side").bounding_box()["width"])
+                if action == "newBuild":
+                    panel.locator("input[name=title]").fill("Sample")
+                else:
+                    self.assertEqual(panel.locator("a.choice").first.get_attribute("href"), "?build=1")
+                page.keyboard.press("Escape")
+                self.assertFalse(panel.is_visible())
+            if width == 320:
+                page.locator("header [data-do=drawer]").click()
+            page.get_by_role("button", name="Light mode").click()
+            page.reload()
+            self.assertEqual(page.locator("html").get_attribute("data-theme"), "light")
+            page.close()
+        self.assertFalse(self.errors)
+
+    def test_project_dropdown(self):
+        self.http.post("/desk/projects", json={"slug": "second", "name": "Second Project"},
+                       headers={"X-Review": "1"}).raise_for_status()
+        for width in (320, 1440):
+            page = self.page(width)
+            if width == 320:
+                page.locator("header [data-do=drawer]").click()
+            trigger = page.locator(".switcher")
+            trigger.click()
+            menu = page.locator("#project-menu")
+            self.assertTrue(menu.is_visible())
+            self.assertFalse(page.locator("#panel").is_visible())
+            box = trigger.bounding_box()
+            self.assertAlmostEqual(menu.bounding_box()["y"], box["y"] + box["height"] + 6, delta=1)
+            self.assertEqual(menu.locator(".avatar").count(), 2)
+            for avatar in menu.locator(".avatar").all():
+                bounds = avatar.bounding_box()
+                self.assertEqual(bounds["width"], bounds["height"])
+            page.keyboard.press("Escape")
+            self.assertFalse(menu.is_visible())
+            trigger.click()
+            menu.get_by_text("Second Project").click()
+            page.wait_for_url("**/?project=second")
+            page.close()
         self.assertFalse(self.errors)
 
     def test_repository_picker(self):
         for width in (320, 810, 1440):
             p = self.page(width)
             p.locator("header [data-do=projects]").tap()
-            p.locator("dialog [data-do=newProject]").tap()
+            p.locator("#project-menu [data-do=newProject]").tap()
             p.get_by_text("Connect GitHub", exact=True).wait_for()
             p.get_by_text("Enter manually").tap()
             p.locator("[name=name]").fill("Sample")
@@ -200,7 +260,7 @@ class Browser(unittest.TestCase):
             p.get_by_text("Choose from GitHub").tap()
             p.locator("#repo-search").fill("team")
             self.assertEqual(p.locator(".repo-item").count(), 1)
-            self.assertTrue(p.locator("dialog").evaluate("el=>el.scrollWidth<=el.clientWidth"))
+            self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
             p.locator("#repo-search").fill("demo")
             p.locator(".repo-item").tap()
             self.assertEqual(p.locator("[name=slug]").input_value(), "demo-2")
@@ -283,7 +343,7 @@ class Browser(unittest.TestCase):
             p.locator(f".decision [data-value={status}]").click()
             p.locator("#fields textarea").fill("Review decision")
             p.locator("#fields button[type=submit]").click()
-            p.locator("#modal").wait_for(state="hidden")
+            p.locator("#panel").wait_for(state="hidden")
 
         self.assertTrue(share.is_disabled())
         decide("changes")
@@ -303,9 +363,9 @@ class Browser(unittest.TestCase):
         p.keyboard.press("Escape")
         p.set_viewport_size({"width": 390, "height": 844})
         p.locator(".mobileDock [data-do=decide]").tap()
-        p.locator("#modal [data-value=pending]").tap()
+        p.locator("#panel [data-value=pending]").tap()
         p.locator("#fields button[type=submit]").tap()
-        p.locator("#modal").wait_for(state="hidden")
+        p.locator("#panel").wait_for(state="hidden")
         self.assertTrue(share.is_disabled())
         self.assertFalse(self.errors)
 

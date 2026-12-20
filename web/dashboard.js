@@ -38,6 +38,7 @@ function dashboard() {
   $("#app").innerHTML = `<main class="dashboard">
     <nav><div class="dash-wrap row">${brand}
       <div class="row">
+        ${themeButton(true)}
         <button class="plain" data-do="inbox">${icon("inbox")}Review queue <b class="count">${count}</b></button>
         ${catalog.cloud ? "" : btn("logout", "log-out", "", "outline", "Sign out")}
       </div></div></nav>
