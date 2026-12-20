@@ -15,6 +15,12 @@ from model import connect
 
 
 class Client(unittest.TestCase):
+    def test_upgrade_adds_only_missing_pr_rules(self):
+        previous = "Custom rules\n" + review.MARKER + "\nExisting review process"
+        addition = review.missing_rules(previous)
+        self.assertEqual(addition, review.PR_RULES)
+        self.assertEqual(review.missing_rules(previous + addition), "")
+
     def test_init_preserves_existing_project_instructions(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -50,6 +56,7 @@ class Client(unittest.TestCase):
             self.assertEqual(json.loads((root / ".dibble.json").read_text()), {"project": "example"})
             self.assertTrue(guide.read_text().startswith("Existing instructions"))
             self.assertEqual(guide.read_text().count("dibble:default"), 1)
+            self.assertEqual(guide.read_text().count(review.PR_MARKER), 1)
             self.assertNotIn("private-test-key", guide.read_text())
             self.assertEqual(len(seen), 3)
 

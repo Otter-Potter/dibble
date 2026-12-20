@@ -212,6 +212,8 @@ class Agents(unittest.TestCase):
         self.assertEqual(self.client.get(setup + "/codex.zip").status_code, 401)
         self.assertNotIn(key, str(info))
         for agent in info["agents"]:
+            self.assertIn("draft pull request", agent["prompt"])
+            self.assertIn("I've reviewed it", agent["prompt"])
             if not agent["file"]:
                 continue
             data = self.owner.get(setup + "/" + agent["id"] + ".zip").raise_for_status().content
@@ -223,6 +225,10 @@ class Agents(unittest.TestCase):
                 self.assertTrue(
                     files.read("review-setup/client/skills/dibble/SKILL.md").startswith(b"---")
                 )
+                guide = files.read("review-setup/templates/" + agent["file"]).decode()
+                self.assertIn("draft pull request", guide)
+                self.assertIn(guide, agent["prompt"])
+                self.assertEqual(files.read("review-setup/SETUP.md").decode().strip(), agent["prompt"])
                 self.assertIn(URL + "/mcp", agent["prompt"])
                 for file in files.namelist():
                     self.assertNotIn(key.encode(), files.read(file))

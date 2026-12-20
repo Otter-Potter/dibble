@@ -505,9 +505,9 @@ def create(directory=None, *, cloud=False, settings=None):
         if not github or not repo or len(b["revision"]) != 40:
             raise HTTPException(409, "Configure GitHub export, a repository and a full commit SHA.")
         if b["archived"] or not b["features"] or any(
-            f["status"] not in ("approved", "rejected") for f in b["features"]
+            f["status"] not in ("approved", "changes", "rejected") for f in b["features"]
         ):
-            raise HTTPException(409, "Approve or reject every feature before submitting.")
+            raise HTTPException(409, "Record a decision for every feature before submitting.")
         text = report(b, base)
         # Keep user Markdown, mentions and remote images inert on GitHub.
         safe = html.escape(text, quote=False).replace("@", "@\u200b")

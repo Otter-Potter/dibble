@@ -149,7 +149,7 @@ actions.history = () =>
       )
       .join("") || "<p>No reviews yet.</p>",
   );
-const decided = (f) => f.status === "approved" || f.status === "rejected";
+const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
 const canShare = () => !!build?.features.length && build.features.every(decided);
 function sidebar() {
   const active = catalog.projects.flatMap(pendingReviews).length;
@@ -181,7 +181,7 @@ function header() {
       build
         ? `<div class="row headRight"><span class="wide">${badge(build.archived ? "archive" : build.status)}</span>
     ${btn("handoff", "send", "Share review", ready ? "accept share" : "outline share",
-      "Share review", ready ? "" : 'disabled aria-description="Approve or reject every feature to share this review."')}
+      "Share review", ready ? "" : 'disabled aria-description="Record a decision for every feature to share this review."')}
     ${feature.target ? `<a class="btn primary" href="${attr(feature.target)}" target="_blank" rel="noopener noreferrer">Open test ${icon("external-link", 15)}</a>` : ""}</div>`
         : ""
     }</header>`;

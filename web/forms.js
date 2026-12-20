@@ -195,7 +195,7 @@ actions.released = () =>
 actions.handoff = async () => {
   if (!canShare()) return;
   await sync();
-  if (!canShare()) return notify("Approve or reject every feature before sharing.");
+  if (!canShare()) return notify("Record a decision for every feature before sharing.");
   const pull = project.repo && !build.archived && build.revision.length === 40;
   show(
     "Share review",

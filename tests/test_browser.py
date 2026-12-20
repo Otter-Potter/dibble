@@ -166,6 +166,7 @@ class Browser(unittest.TestCase):
             p.get_by_text("Prompt copied", exact=True).wait_for()
             text = p.evaluate("window.copied")
             self.assertIn("CLAUDE.md", text)
+            self.assertIn("draft pull request", text)
             self.assertIn("demo", text)
             self.assertIn(URL + "/mcp", text)
             self.assertNotIn("browser-test", text)
@@ -274,7 +275,7 @@ class Browser(unittest.TestCase):
             page.close()
         self.assertFalse(self.errors)
 
-    def test_share_requires_final_decisions(self):
+    def test_share_requires_a_decision_for_every_feature(self):
         p = self.page(1440)
         share = p.get_by_role("button", name="Share review", exact=True)
 
@@ -285,11 +286,15 @@ class Browser(unittest.TestCase):
             p.locator("#modal").wait_for(state="hidden")
 
         self.assertTrue(share.is_disabled())
-        decide("approved")
+        decide("changes")
         self.assertTrue(share.is_disabled())
         p.locator("[data-do=next]").click()
         decide("changes")
-        self.assertTrue(share.is_disabled())
+        self.assertTrue(share.is_enabled())
+        self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")
+        self.assertIn("2 / 2", p.locator("#side .caps").inner_text())
+        decide("approved")
+        self.assertTrue(share.is_enabled())
         decide("rejected")
         self.assertTrue(share.is_enabled())
         self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(6, 119, 84)")

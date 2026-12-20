@@ -188,7 +188,7 @@ class Desk(unittest.TestCase):
         self.assertEqual(self.client.get(path).status_code, 409)
         self.post("/desk/features/1/comments", dict(message="Change this @agent <img>"))
         for fid in (1, 2):
-            self.post(f"/desk/features/{fid}/decision", dict(status="approved", revision=revision))
+            self.post(f"/desk/features/{fid}/decision", dict(status="changes", message="Revise", revision=revision))
         repo = dict(private=True, full_name="example/north")
         pr = dict(number=8, title="Demo", state="open", head=dict(sha=revision), base=dict(repo=repo))
         stale = dict(pr, head=dict(sha="a" * 40))
