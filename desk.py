@@ -1,0 +1,511 @@
+"""Dibble. Self-hosted entry point with an explicit Discord owner allowlist."""
+
+import os
+import secrets
+import sqlite3
+from contextlib import asynccontextmanager, closing
+from pathlib import Path
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
+
+from agent_auth import Consent, consent_screen
+from agent_auth import decide as grant_consent
+from agent_tools import server
+from model import (
+    ROOT,
+    Build,
+    Comment,
+    Decision,
+    Project,
+    Release,
+    Resolve,
+    build_info,
+    check_url,
+    connect,
+    digest,
+    insert_build,
+    now,
+    one,
+    report,
+    rows,
+    summaries,
+)
+from onboarding import setup_bundle, setup_info, skill_bundle
+
+COOKIE = "__Host-review"
+FLOW = "__Host-review-start"
+AGENT = "__Host-review-agent"
+DISCORD = "https://discord.com/api/v10"
+MAX_BODY = 48_000_000
+
+
+def problem(status, detail):
+    return JSONResponse({"detail": detail}, status_code=status)
+
+
+def create(directory=None, *, cloud=False, settings=None):
+    config = os.environ if settings is None else settings
+    base = config.get("REVIEW_URL", "").rstrip("/")
+    client = config.get("DISCORD_CLIENT_ID")
+    secret = config.get("DISCORD_CLIENT_SECRET")
+    owners = set(config.get("DISCORD_OWNERS", "").replace(" ", "").split(",")) - {""}
+    publisher = config.get("PUBLISHER_TOKEN", "")
+    github = config.get("REVIEW_GITHUB_TOKEN", "")
+    if not base or urlsplit(check_url(base)).path or urlsplit(base).query or urlsplit(base).fragment:
+        raise RuntimeError("Configure REVIEW_URL as the HTTPS origin of your review site.")
+    if not cloud and not (client and secret and owners and all(x.isdecimal() for x in owners)):
+        raise RuntimeError("Configure the Discord application and at least one Discord owner ID.")
+    if publisher and len(publisher) < 32:
+        raise RuntimeError("Use a randomly generated publisher token with at least 32 characters.")
+    directory = Path(directory or config.get("DATA_DIR", ROOT / "data"))
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path = directory / "desk.sqlite3"
+    with closing(connect(path)) as db:
+        db.executescript((ROOT / "schema.sql").read_text())
+    mcp = server(path, base, cloud=cloud)
+    agent_app = mcp.streamable_http_app()
+    local_client = config.get("LOCAL_CLIENT", "the preconfigured review.py") if cloud else ""
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        async with mcp.session_manager.run():
+            yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.database = path
+    app.state.origin = base
+
+    def database():
+        with closing(connect(path)) as db:
+            with db:
+                yield db
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid(request, exc):
+        err = exc.errors()[0]
+        return problem(422, " · ".join(str(x) for x in err["loc"][1:]) + " " + err["msg"])
+
+    @app.exception_handler(sqlite3.IntegrityError)
+    async def conflict(request, exc):
+        return problem(409, "This project or revision already exists. Refresh the list.")
+
+    @app.middleware("http")
+    async def guard(request, call_next):
+        url = request.url.path
+        write = request.method not in ("GET", "HEAD")
+        if not cloud and url in ("/token", "/register", "/authorize", "/revoke") and write:
+            length = request.headers.get("content-length", "")
+            if not length.isdecimal() or len(length) > 8 or int(length) > 32_000:
+                return problem(413, "Keep this request under 32 KB.")
+            if url == "/token":
+                from urllib.parse import parse_qs
+
+                if not request.headers.get("content-type", "").startswith(
+                    "application/x-www-form-urlencoded"
+                ):
+                    return problem(415, "Use URL-encoded form data.")
+                params = parse_qs((await request.body()).decode(errors="replace"))
+                if "resource" in params and params["resource"] != [base + "/mcp"]:
+                    return JSONResponse({"error": "invalid_target"}, status_code=400)
+        if write and (url.startswith("/desk/") or url == "/logout"):
+            length = request.headers.get("content-length", "0" if request.method == "DELETE" else "")
+            if not length.isdecimal() or len(length) > 9 or int(length) > MAX_BODY:
+                return problem(413, "Keep the request under 48 MB.")
+            if request.headers.get("x-review") != "1":
+                return problem(403, "Request verification failed.")
+            if (
+                request.headers.get("origin", base) != base
+                or request.headers.get("sec-fetch-site") == "cross-site"
+            ):
+                return problem(403, "Use the same site to submit your review.")
+        result = await call_next(request)
+        if url.startswith(
+            (
+                "/review",
+                "/desk/",
+                "/auth/",
+                "/logout",
+                "/connect/",
+                "/authorize",
+                "/token",
+                "/register",
+                "/revoke",
+                "/mcp",
+            )
+        ):
+            result.headers["Cache-Control"] = "private, no-store"
+            result.headers["Referrer-Policy"] = "no-referrer"
+            result.headers["X-Content-Type-Options"] = "nosniff"
+            result.headers["X-Robots-Tag"] = "noindex, nofollow"
+            result.headers["Content-Security-Policy"] = (
+                "default-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+                "form-action 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'"
+            )
+        return result
+
+    def session(db, request):
+        if cloud:
+            return True  # Only the separate, private Cloud launcher supplies this argument.
+        value = request.cookies.get(COOKIE, "")
+        return bool(
+            value
+            and db.execute(
+                "SELECT 1 FROM sessions WHERE kind='owner' AND digest=? AND expiry>?",
+                (digest(value), now()),
+            ).fetchone()
+        )
+
+    def auth(request: Request, db=Depends(database, scope="function")):
+        bearer = request.headers.get("authorization", "")
+        if bearer:
+            if bearer.startswith("Bearer "):
+                token = bearer[7:]
+                if publisher and secrets.compare_digest(publisher.encode(), token.encode()):
+                    return "*"
+                row = db.execute(
+                    "SELECT slug FROM projects WHERE keyhash=?", (digest(token),)
+                ).fetchone()
+                if row:
+                    return row[0]
+        elif session(db, request):
+            return "owner:"
+        raise HTTPException(401, "Sign in to continue or check the project key.")
+
+    def owner(scope=Depends(auth, scope="function")):
+        if scope != "owner:":
+            raise HTTPException(403, "Only the reviewer can do that.")
+
+    def permit(scope, slug):
+        if scope not in ("owner:", "*", slug):
+            raise HTTPException(403, "This key belongs to a different project.")
+
+    def build_for(db, scope, bid):
+        permit(scope, one(db, "SELECT project FROM builds WHERE id=?", bid)["project"])
+        return build_info(db, bid)
+
+    def mutable(db, feature):
+        db.execute("BEGIN IMMEDIATE")
+        b = one(db, "SELECT b.* FROM features f JOIN builds b ON b.id=f.build WHERE f.id=?", feature)
+        if b["released"] or b["archived"]:
+            raise HTTPException(409, "This review is closed. Submit a new revision.")
+        return b
+
+    @app.get("/health")
+    def health():
+        return {"ok": True}
+
+    if not cloud:
+
+        @app.get("/")
+        def main():
+            return RedirectResponse("/review/")
+
+    @app.get("/review/")
+    def home(request: Request, db=Depends(database, scope="function")):
+        if not session(db, request):
+            return FileResponse(ROOT / "web/login.html")
+        return FileResponse(ROOT / "web/index.html")
+
+    @app.get("/auth/discord")
+    def login(request: Request, agent: str = "", db=Depends(database, scope="function")):
+        if cloud:
+            return RedirectResponse("/review/")
+        state = secrets.token_urlsafe(32)
+        db.execute("DELETE FROM sessions WHERE expiry<=?", (now(),))
+        db.execute("INSERT INTO sessions VALUES (?,?,'flow')", (digest(state), now() + 600))
+        params = dict(
+            client_id=client,
+            redirect_uri=base + "/auth/return",
+            response_type="code",
+            scope="identify",
+            state=state,
+        )
+        result = RedirectResponse("https://discord.com/oauth2/authorize?" + urlencode(params))
+        if (
+            agent
+            and len(agent) == 48
+            and all(c.isalnum() or c in "-_" for c in agent)
+            and agent.isascii()
+        ):
+            result.set_cookie(AGENT, agent, secure=True, httponly=True, samesite="lax", max_age=600)
+        else:
+            result.delete_cookie(AGENT, secure=True, httponly=True)
+        result.set_cookie(FLOW, state, secure=True, httponly=True, samesite="lax", max_age=600)
+        return result
+
+    @app.get("/auth/return")
+    def finish(
+        request: Request, code: str = "", state: str = "", db=Depends(database, scope="function")
+    ):
+        if (
+            cloud
+            or not state
+            or not code
+            or state != request.cookies.get(FLOW)
+            or not db.execute(
+                "DELETE FROM sessions WHERE digest=? AND kind='flow' AND expiry>?",
+                (digest(state), now()),
+            ).rowcount
+        ):
+            raise HTTPException(403, "This sign-in has expired. Go back and sign in again.")
+        db.commit()
+        try:
+            token = (
+                httpx.post(
+                    DISCORD + "/oauth2/token",
+                    data=dict(
+                        client_id=client,
+                        client_secret=secret,
+                        code=code,
+                        grant_type="authorization_code",
+                        redirect_uri=base + "/auth/return",
+                    ),
+                    timeout=10,
+                )
+                .raise_for_status()
+                .json()["access_token"]
+            )
+            uid = (
+                httpx.get(
+                    DISCORD + "/users/@me", headers={"Authorization": "Bearer " + token}, timeout=10
+                )
+                .raise_for_status()
+                .json()["id"]
+            )
+        except (KeyError, ValueError, httpx.HTTPError):
+            raise HTTPException(403, "Discord could not verify this account.") from None
+        if uid not in owners:
+            raise HTTPException(403, "This account does not have review access.")
+        value = secrets.token_urlsafe(36)
+        db.execute("INSERT INTO sessions VALUES (?,?,'owner')", (digest(value), now() + 86400 * 7))
+        ticket = request.cookies.get(AGENT)
+        result = RedirectResponse(
+            "/connect/allow?" + urlencode({"ticket": ticket}) if ticket else "/review/"
+        )
+        result.delete_cookie(AGENT, secure=True, httponly=True)
+        result.delete_cookie(FLOW, secure=True, httponly=True)
+        result.set_cookie(COOKIE, value, secure=True, httponly=True, samesite="lax", max_age=86400 * 7)
+        return result
+
+    @app.post("/logout", dependencies=[Depends(owner, scope="function")])
+    def logout(request: Request, db=Depends(database, scope="function")):
+        db.execute("DELETE FROM sessions WHERE digest=?", (digest(request.cookies.get(COOKIE, "")),))
+        result = JSONResponse({"ok": True})
+        result.delete_cookie(COOKIE, secure=True, httponly=True)
+        return result
+
+    @app.get("/desk/projects")
+    def listing(db=Depends(database, scope="function"), scope=Depends(auth, scope="function")):
+        projects = rows(
+            db,
+            """SELECT slug,name,repo,target,created,keyhash IS NOT NULL AS connected
+                               FROM projects WHERE slug=? OR ? IN ('owner:','*') ORDER BY created DESC, name""",
+            scope,
+            scope,
+        )
+        for p in projects:
+            p["builds"] = summaries(db, p["slug"])
+        return {"projects": projects, "github": bool(github), "cloud": cloud, "origin": base}
+
+    @app.post("/desk/projects")
+    def add(p: Project, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")):
+        if scope not in ("owner:", "*"):
+            raise HTTPException(403, "A project key cannot register other projects.")
+        db.execute(
+            "INSERT INTO projects(slug,name,repo,target,created) VALUES (?,?,?,?,?)",
+            (p.slug, p.name, p.repo, p.target, now()),
+        )
+        return {"slug": p.slug, "url": base + "/review/?project=" + p.slug}
+
+    @app.post("/desk/projects/{slug}/key", dependencies=[Depends(owner, scope="function")])
+    def issue(slug: str, db=Depends(database, scope="function")):
+        one(db, "SELECT slug FROM projects WHERE slug=?", slug)
+        token = secrets.token_urlsafe(36)
+        db.execute("UPDATE projects SET keyhash=? WHERE slug=?", (digest(token), slug))
+        return {"token": token}
+
+    @app.delete("/desk/projects/{slug}/key", dependencies=[Depends(owner, scope="function")])
+    def revoke(slug: str, db=Depends(database, scope="function")):
+        db.execute("UPDATE projects SET keyhash=NULL WHERE slug=?", (slug,))
+        return {"ok": True}
+
+    @app.post("/desk/builds")
+    def publish(
+        item: Build, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")
+    ):
+        permit(scope, item.project)
+        bid = insert_build(db, item)
+        return {"id": bid, "url": f"{base}/review/?build={bid}", "revision": item.revision}
+
+    @app.get("/desk/builds/{bid}")
+    def get_build(
+        bid: int, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")
+    ):
+        b = build_for(db, scope, bid)
+        return {**b, "report": report(b, base)}
+
+    @app.get("/desk/images/{iid}")
+    def image(iid: int, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")):
+        info = one(
+            db,
+            """SELECT b.project FROM images i JOIN features f ON f.id=i.feature
+                        JOIN builds b ON f.build=b.id WHERE i.id=?""",
+            iid,
+        )
+        permit(scope, info["project"])
+        return Response(
+            one(db, "SELECT content FROM images WHERE id=?", iid)["content"], media_type="image/png"
+        )
+
+    @app.post("/desk/features/{fid}/comments", dependencies=[Depends(owner, scope="function")])
+    def comment(fid: int, item: Comment, db=Depends(database, scope="function")):
+        b = mutable(db, fid)
+        if item.image is not None:
+            one(db, "SELECT id FROM images WHERE id=? AND feature=? AND prior=0", item.image, fid)
+        elif item.mark:
+            raise HTTPException(422, "A mark needs a screenshot.")
+        cursor = db.execute(
+            "INSERT INTO comments(feature,image,mark,message,created) VALUES(?,?,?,?,?)",
+            (fid, item.image, item.mark.model_dump_json() if item.mark else None, item.message, now()),
+        )
+        return {"id": cursor.lastrowid, "build": b["id"]}
+
+    @app.post("/desk/comments/{cid}", dependencies=[Depends(owner, scope="function")])
+    def resolve(cid: int, item: Resolve, db=Depends(database, scope="function")):
+        fid = one(db, "SELECT feature FROM comments WHERE id=?", cid)["feature"]
+        mutable(db, fid)
+        db.execute("UPDATE comments SET resolved=? WHERE id=?", (now() if item.resolved else None, cid))
+        return {"id": cid}
+
+    @app.post("/desk/features/{fid}/decision", dependencies=[Depends(owner, scope="function")])
+    def decide(fid: int, item: Decision, db=Depends(database, scope="function")):
+        b = mutable(db, fid)
+        if b["revision"] != item.revision:
+            raise HTTPException(409, "This revision does not match the one you viewed.")
+        if (
+            item.status in ("rejected", "changes")
+            and not item.message
+            and not db.execute(
+                "SELECT 1 FROM comments WHERE feature=? AND resolved IS NULL", (fid,)
+            ).fetchone()
+        ):
+            raise HTTPException(422, "Leave a note or a pin so your agent knows what to change.")
+        db.execute(
+            "INSERT INTO decisions(feature,status,message,created) VALUES (?,?,?,?)",
+            (fid, item.status, item.message, now()),
+        )
+        return {"status": item.status, "revision": b["revision"]}
+
+    @app.post("/desk/builds/{bid}/released", dependencies=[Depends(owner, scope="function")])
+    def release(bid: int, item: Release, db=Depends(database, scope="function")):
+        db.execute("BEGIN IMMEDIATE")
+        b = build_info(db, bid)
+        if item.revision != b["revision"] or b["status"] != "approved":
+            raise HTTPException(409, "Approve every feature of this exact build first.")
+        db.execute("UPDATE builds SET released=? WHERE id=?", (now(), bid))
+        return {"status": "released"}
+
+    @app.post("/desk/builds/{bid}/github", dependencies=[Depends(owner, scope="function")])
+    def send_issue(bid: int, item: Release, db=Depends(database, scope="function")):
+        if not github:
+            raise HTTPException(409, "GitHub export is not configured.")
+        db.execute("BEGIN IMMEDIATE")
+        b = build_info(db, bid)
+        if b["github"] or b["archived"] or b["revision"] != item.revision:
+            raise HTTPException(409, "Check this build and its linked issue before exporting.")
+        repo = one(db, "SELECT repo FROM projects WHERE slug=?", b["project"])["repo"]
+        if not repo:
+            raise HTTPException(422, "This project has no GitHub repository.")
+        url = "https://api.github.com/repos/" + repo
+        headers = {"Authorization": "Bearer " + github, "Accept": "application/vnd.github+json"}
+        body = report(b, base).replace("@", "@\u200b")
+        if len(body) > 64000:
+            raise HTTPException(
+                422, "This report is too long for a single GitHub issue. Copy it instead."
+            )
+        try:
+            with httpx.Client(headers=headers, timeout=8) as client_api:
+                info = client_api.get(url).raise_for_status().json()
+                if info.get("private") is not True or info.get("full_name", "").lower() != repo.lower():
+                    raise HTTPException(403, "Export is limited to the named private repository.")
+                issue = (
+                    client_api.post(
+                        url + "/issues",
+                        json={
+                            "title": ("Review " + b["version"] + " · " + b["title"]).replace(
+                                "@", "@\u200b"
+                            ),
+                            "body": body,
+                        },
+                    )
+                    .raise_for_status()
+                    .json()
+                )
+                address = f"https://github.com/{repo}/issues/{int(issue['number'])}"
+        except (KeyError, ValueError, httpx.HTTPError):
+            raise HTTPException(
+                502, "Could not confirm export. Check GitHub before trying again."
+            ) from None
+        db.execute("UPDATE builds SET github=? WHERE id=?", (address, bid))
+        return {"url": address}
+
+    @app.get("/connect/review.py")
+    def installer():
+        return FileResponse(ROOT / "review.py", filename="review.py")
+
+    @app.get("/connect/skill.zip")
+    def skill_download():
+        return skill_bundle()
+
+    def connected(db, slug):
+        return rows(
+            db,
+            """SELECT id,label,callback,publish,created FROM agent_connections
+            WHERE project=? AND access IS NOT NULL AND refresh_expiry>? ORDER BY id DESC""",
+            slug,
+            now(),
+        )
+
+    @app.get("/desk/projects/{slug}/setup", dependencies=[Depends(owner, scope="function")])
+    def instructions(slug: str, db=Depends(database, scope="function")):
+        one(db, "SELECT slug FROM projects WHERE slug=?", slug)
+        return {"agents": setup_info(slug, base, local_client), "connections": connected(db, slug)}
+
+    @app.get("/desk/projects/{slug}/setup/{agent}.zip", dependencies=[Depends(owner, scope="function")])
+    def kit(slug: str, agent: str, db=Depends(database, scope="function")):
+        one(db, "SELECT slug FROM projects WHERE slug=?", slug)
+        return setup_bundle(slug, base, agent, local_client)
+
+    @app.delete(
+        "/desk/projects/{slug}/connections/{cid}", dependencies=[Depends(owner, scope="function")]
+    )
+    def disconnect(slug: str, cid: int, db=Depends(database, scope="function")):
+        db.execute("DELETE FROM agent_connections WHERE project=? AND id=?", (slug, cid))
+        return {"ok": True}
+
+    if not cloud:
+
+        @app.get("/connect/allow")
+        def consent(request: Request, ticket: str, db=Depends(database, scope="function")):
+            if not session(db, request):
+                return RedirectResponse("/auth/discord?" + urlencode({"agent": ticket}))
+            return consent_screen(db, ticket)
+
+        @app.post("/desk/consent", dependencies=[Depends(owner, scope="function")])
+        def allow(item: Consent, db=Depends(database, scope="function")):
+            return grant_consent(db, item)
+
+    app.mount("/review-static", StaticFiles(directory=ROOT / "web"))
+    if cloud:
+        # The private preview proxy cannot complete OAuth for third-party clients.
+        # Local stdio clients can use a project key. Never treat the browser session as an MCP key.
+        app.router.routes.append(Route("/mcp", endpoint=agent_app))
+    else:
+        app.mount("/", agent_app)
+    return app

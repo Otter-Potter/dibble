@@ -1,0 +1,118 @@
+import io
+import json
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from test_reviews import SETTINGS
+
+import review
+from backup import backup
+from desk import create
+from model import connect
+
+
+class Client(unittest.TestCase):
+    def test_init_preserves_existing_project_instructions(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            guide = root / "AGENTS.md"
+            guide.write_text("Existing instructions")
+            seen = []
+
+            def post(req, **kwargs):
+                seen.append(req)
+                if req.data:
+                    return io.BytesIO(b'{"slug":"example"}')
+                return io.BytesIO(
+                    b'{"projects":[]}'
+                    if len(seen) == 1
+                    else b'{"projects":[{"slug":"example","repo":""}]}'
+                )
+
+            def git(*args):
+                return str(root) if args[0] == "rev-parse" else ""
+
+            with (
+                patch("review.build_opener") as client,
+                patch("review.git", git),
+                patch.dict(
+                    "os.environ", REVIEW_TOKEN="private-test-key", REVIEW_URL="https://reviews.example"
+                ),
+                patch("sys.argv", ["review.py", "init", "--name", "Example", "--instructions"]),
+                redirect_stdout(io.StringIO()),
+            ):
+                client.return_value.open.side_effect = post
+                review.main()
+                review.main()
+            self.assertEqual(json.loads((root / ".dibble.json").read_text()), {"project": "example"})
+            self.assertTrue(guide.read_text().startswith("Existing instructions"))
+            self.assertEqual(guide.read_text().count("dibble:default"), 1)
+            self.assertNotIn("private-test-key", guide.read_text())
+            self.assertEqual(len(seen), 3)
+
+    def test_export_removes_credentials_from_copy_only(self):
+        with TemporaryDirectory() as temp:
+            app = create(temp, settings=SETTINGS)
+            path = app.state.database
+            db = connect(path)
+            db.execute("INSERT INTO sessions VALUES ('token',123,'owner')")
+            db.execute("INSERT INTO projects VALUES ('example','Example','','','api-key',100)")
+            db.commit()
+            out = Path(temp) / "backup.sqlite3"
+            backup(path, out)
+            copy = connect(out)
+            self.assertIsNone(copy.execute("SELECT keyhash FROM projects").fetchone()[0])
+            self.assertFalse(copy.execute("SELECT * FROM sessions").fetchall())
+            self.assertEqual(db.execute("SELECT keyhash FROM projects").fetchone()[0], "api-key")
+            self.assertTrue(db.execute("SELECT * FROM sessions").fetchall())
+            copy.close()
+            db.close()
+
+    def test_agent_specific_files_and_skill(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            guide = root / ".github/copilot-instructions.md"
+            guide.parent.mkdir()
+            guide.write_text("# Existing rules")
+            with (
+                patch("review.build_opener") as client,
+                patch("review.git", side_effect=lambda *a: str(root) if a[0] == "rev-parse" else ""),
+                patch.dict(
+                    "os.environ", REVIEW_TOKEN="secret-test", REVIEW_URL="https://reviews.example"
+                ),
+                patch(
+                    "sys.argv",
+                    [
+                        "review.py",
+                        "--project",
+                        "sample",
+                        "init",
+                        "--agent",
+                        "copilot",
+                        "--skill",
+                        "--instructions",
+                    ],
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                client.return_value.open.side_effect = lambda *a, **kw: io.BytesIO(
+                    b'{"projects":[{"slug":"sample","repo":""}]}'
+                )
+                review.main()
+                review.main()
+                self.assertFalse((root / "AGENTS.md").exists())
+                self.assertTrue(guide.read_text().startswith("# Existing rules"))
+                self.assertEqual(guide.read_text().count("dibble:default"), 1)
+                path = root / ".github/skills/dibble/SKILL.md"
+                self.assertTrue(path.read_text().startswith("---\nname: dibble"))
+                path.write_text("Owner modified instructions")
+                with self.assertRaises(SystemExit):
+                    review.main()
+                self.assertEqual(path.read_text(), "Owner modified instructions")
+                target = root / "unsafe"
+                target.symlink_to(root / ".github", target_is_directory=True)
+                with self.assertRaises(SystemExit):
+                    review.safe_file(root, "unsafe/secret")

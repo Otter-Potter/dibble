@@ -1,0 +1,49 @@
+PRAGMA journal_mode=WAL;
+CREATE TABLE IF NOT EXISTS projects (
+    slug TEXT PRIMARY KEY, name TEXT NOT NULL, repo TEXT NOT NULL, target TEXT NOT NULL,
+    keyhash TEXT UNIQUE, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS builds (
+    id INTEGER PRIMARY KEY, project TEXT NOT NULL REFERENCES projects(slug), version TEXT NOT NULL,
+    title TEXT NOT NULL, revision TEXT NOT NULL, notes TEXT NOT NULL, created INTEGER NOT NULL,
+    released INTEGER, archived INTEGER DEFAULT 0, github TEXT, UNIQUE(project, revision)
+);
+CREATE TABLE IF NOT EXISTS features (
+    id INTEGER PRIMARY KEY, build INTEGER NOT NULL REFERENCES builds(id),
+    title TEXT NOT NULL, summary TEXT NOT NULL, target TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS images (
+    id INTEGER PRIMARY KEY, feature INTEGER NOT NULL REFERENCES features(id),
+    label TEXT NOT NULL, prior INTEGER NOT NULL, width INTEGER NOT NULL, height INTEGER NOT NULL,
+    content BLOB NOT NULL, UNIQUE(feature,label,prior)
+);
+CREATE TABLE IF NOT EXISTS comments (
+    id INTEGER PRIMARY KEY, feature INTEGER NOT NULL REFERENCES features(id), image INTEGER REFERENCES images(id),
+    mark TEXT, message TEXT NOT NULL, created INTEGER NOT NULL, resolved INTEGER
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    id INTEGER PRIMARY KEY, feature INTEGER NOT NULL REFERENCES features(id), status TEXT NOT NULL,
+    message TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (digest TEXT PRIMARY KEY, expiry INTEGER NOT NULL, kind TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS builds_by_project ON builds(project,id);
+CREATE INDEX IF NOT EXISTS feature_build ON features(build);
+CREATE INDEX IF NOT EXISTS comment_feature ON comments(feature);
+CREATE INDEX IF NOT EXISTS decision_feature ON decisions(feature);
+
+-- Registrations do not grant access. Every connection requires reviewer consent.
+CREATE TABLE IF NOT EXISTS agent_clients (
+    id TEXT PRIMARY KEY, metadata TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_pending (
+    ticket TEXT PRIMARY KEY, client TEXT NOT NULL REFERENCES agent_clients(id),
+    params TEXT NOT NULL, expiry INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_connections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT NOT NULL REFERENCES projects(slug),
+    client TEXT NOT NULL REFERENCES agent_clients(id), label TEXT NOT NULL,
+    callback TEXT NOT NULL, publish INTEGER NOT NULL, created INTEGER NOT NULL,
+    request TEXT, code TEXT UNIQUE, access TEXT UNIQUE, refresh TEXT UNIQUE,
+    expiry INTEGER NOT NULL, refresh_expiry INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS connections_by_project ON agent_connections(project);

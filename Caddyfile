@@ -1,0 +1,7 @@
+{$REVIEW_HOST} {
+    encode zstd gzip
+    request_body {
+        max_size 48MB
+    }
+    reverse_proxy desk:8787
+}

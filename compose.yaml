@@ -1,0 +1,38 @@
+services:
+  desk:
+    build: .
+    restart: unless-stopped
+    environment:
+      REVIEW_URL: https://${REVIEW_HOST:?Set REVIEW_HOST}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:?Set a Discord app ID}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:?Set the Discord app secret}
+      DISCORD_OWNERS: ${DISCORD_OWNERS:?Set allowed user IDs}
+      PUBLISHER_TOKEN: ${PUBLISHER_TOKEN:-}
+      REVIEW_GITHUB_TOKEN: ${REVIEW_GITHUB_TOKEN:-}
+    volumes:
+      - reviews:/data
+    ports:
+      - "127.0.0.1:${REVIEW_PORT:-8787}:8787"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    tmpfs:
+      - /tmp:size=64m
+  tls:
+    profiles: [tls]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      REVIEW_HOST: ${REVIEW_HOST}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - tls-data:/data
+      - tls-config:/config
+    ports:
+      - "80:80"
+      - "443:443"
+volumes:
+  reviews:
+  tls-data:
+  tls-config:

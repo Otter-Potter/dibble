@@ -1,0 +1,16 @@
+*
+!desk.py
+!backup.py
+!model.py
+!review.py
+!schema.sql
+!web/
+!web/**
+!requirements.txt
+!LICENSE
+!Dockerfile
+!onboarding.py
+!agent_auth.py
+!agent_tools.py
+!skills/
+!skills/**

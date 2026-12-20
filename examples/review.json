@@ -1,0 +1,21 @@
+{
+  "title": "Checkout improvements",
+  "version": "v1.4.2",
+  "features": [
+    {
+      "title": "Order summary",
+      "summary": "Check the total and delivery address at both widths.",
+      "target": "https://test.example.org/checkout",
+      "images": [
+        {"label": "Mobile", "path": "phone.png"},
+        {"label": "Desktop", "path": "desktop.png"},
+        {"label": "Mobile", "path": "old-phone.png", "prior": true}
+      ]
+    },
+    {
+      "title": "Keyboard navigation",
+      "summary": "Use Tab to reach every field in order and Escape to close the dialog.",
+      "target": "https://test.example.org/cart"
+    }
+  ]
+}

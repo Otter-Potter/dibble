@@ -1,0 +1,262 @@
+"use strict";
+const shapes = {
+  pin: ["message-circle-plus", "Pin comment"],
+  circle: ["circle", "Circle"],
+  arrow: ["move-up-right", "Arrow"],
+  highlight: ["highlighter", "Highlight"],
+};
+const feedbackDrafts = new Map();
+function device(label) {
+  return /mobile|phone/i.test(label)
+    ? "smartphone"
+    : /desktop|wide/i.test(label)
+      ? "monitor"
+      : /tablet/i.test(label)
+        ? "tablet"
+        : "image";
+}
+function drawCanvas() {
+  const shots = feature.images.filter((i) => !i.prior);
+  if (!image) {
+    $("#canvas").innerHTML =
+      `<div class="empty">${icon("file-text", 32)}<h2>Review the details</h2><p>${feature.target ? "Open the test to try this feature, then leave feedback." : "Read the description and leave your feedback."}</p></div>`;
+    return;
+  }
+  oldImage = feature.images.find((i) => i.prior && i.label === image.label);
+  const source = before && oldImage ? oldImage : image;
+  const tools = Object.entries(shapes)
+    .map(([key, [ic, title]]) =>
+      btn("tool", ic, "", "plain", title, `data-tool="${key}" aria-pressed="${tool === key}"`),
+    )
+    .join("");
+  $("#canvas").innerHTML = `<div class="previewTop row">
+    <div class="viewTabs">${shots.map((i) => btn("image", device(i.label), i.label, "plain", "", `data-id="${i.id}" aria-pressed="${image.id === i.id}"`)).join("")}</div>
+    ${oldImage ? `<div class="compare viewTabs">${btn("prior", null, "Before", "plain", "", `aria-pressed="${before}"`)}${btn("after", null, "After", "plain", "", `aria-pressed="${!before}"`)}</div>` : ""}
+  </div><div class="stage"><div class="bar row">
+    <div class="tools row">${closed() ? badge("archive") : before ? "<span>Original screenshot</span>" : tools}</div>
+    <div class="zoom row">${btn("minus", "minus", "", "plain", "Zoom out")}${btn("fit", null, zoom === 1 ? "Fit" : Math.round(zoom * 100) + "%", "plain", "Fit to width")}${btn("plus", "plus", "", "plain", "Zoom in")}<span class="vline"></span>${btn("large", "maximize-2", "", "plain", "Enlarge preview")}</div>
+  </div><div id="viewport"><div id="paper"><img src="/desk/images/${source.id}" alt="${attr(feature.title + " · " + source.label)}" width="${source.width}" height="${source.height}" draggable="false"><div id="marks"></div></div></div></div>`;
+  const paper = $("#paper");
+  function size() {
+    if (!paper.isConnected) return;
+    const width = Math.min(source.width, $("#viewport").clientWidth - (innerWidth < 640 ? 16 : 48));
+    paper.style.width = Math.max(1, width * zoom) + "px";
+  }
+  size();
+  if (window.paperWatcher) window.paperWatcher.disconnect();
+  window.paperWatcher = new ResizeObserver(size);
+  window.paperWatcher.observe($("#viewport"));
+  drawMarks();
+  if (before || closed()) return;
+  paper.classList.toggle("drawing", tool !== "pin");
+  let start = null;
+  const coord = (e) => {
+    const r = paper.getBoundingClientRect();
+    const bound = (x) => Math.min(1, Math.max(0, x));
+    return { x: bound((e.clientX - r.left) / r.width), y: bound((e.clientY - r.top) / r.height) };
+  };
+  paper.onpointerdown = (e) => {
+    if (!e.isPrimary || e.button !== 0 || e.target.closest("button")) return;
+    start = coord(e);
+    if (tool !== "pin") paper.setPointerCapture(e.pointerId);
+  };
+  paper.onpointermove = (e) => {
+    if (!e.isPrimary || !start || tool === "pin") return;
+    const { x, y } = coord(e);
+    drawMarks({ ...start, endX: x, endY: y, kind: tool });
+  };
+  paper.onpointercancel = () => {
+    start = null;
+    drawMarks();
+  };
+  paper.onpointerup = (e) => {
+    if (!start || !e.isPrimary) return;
+    const { x, y } = coord(e);
+    const delta = Math.hypot((x - start.x) * paper.clientWidth, (y - start.y) * paper.clientHeight);
+    const pos = start;
+    start = null;
+    if (tool === "pin" && delta > 8) return;
+    if (tool !== "pin" && delta < 6) {
+      drawMarks();
+      notify("Drag on the screenshot to draw a mark.");
+      return;
+    }
+    mark = { ...pos, endX: x, endY: y, kind: tool };
+    drawMarks();
+    drawRail();
+    actions.feedback();
+    $("#comment").focus({ preventScroll: true });
+  };
+}
+function drawMarks(live = null) {
+  const space = $("#marks");
+  if (!space) return;
+  if (before) {
+    space.replaceChildren();
+    return;
+  }
+  const { width: w, height: h } = image;
+  let content = "";
+  const add = (m, n, id, resolved) => {
+    const x = m.x * w,
+      y = m.y * h,
+      ex = m.endX * w,
+      ey = m.endY * h;
+    let shape = "";
+    if (m.kind === "arrow") {
+      const t = Math.atan2(ey - y, ex - x),
+        s = Math.max(w / 48, 12);
+      shape = `<path d="M${x} ${y}L${ex} ${ey}m${-s * Math.cos(t - 0.52)} ${-s * Math.sin(t - 0.52)}L${ex} ${ey}l${-s * Math.cos(t + 0.52)} ${-s * Math.sin(t + 0.52)}"/>`;
+    } else if (m.kind === "circle") {
+      shape = `<ellipse cx="${(x + ex) / 2}" cy="${(y + ey) / 2}" rx="${Math.abs(x - ex) / 2}" ry="${Math.abs(y - ey) / 2}"/>`;
+    } else if (m.kind === "highlight") {
+      shape = `<rect x="${Math.min(x, ex)}" y="${Math.min(y, ey)}" width="${Math.abs(x - ex)}" height="${Math.abs(y - ey)}" fill="#ffcf1244" stroke="#ffd600"/>`;
+    }
+    const cls = `${resolved ? "resolved" : ""} ${focusNote === id ? "focused" : ""}`;
+    if (shape)
+      content += `<svg viewBox="0 0 ${w} ${h}" fill="none" stroke="#fa6036" stroke-linecap="round" stroke-linejoin="round" class="shape ${cls}">${shape}</svg>`;
+    content += `<button class="pin ${cls}" style="left:clamp(14px,${m.x * 100}%,100% - 14px);top:clamp(14px,${m.y * 100}%,100% - 14px)" aria-label="Comment ${n}" ${id ? `data-do="pin" data-id="${id}"` : "disabled"}>${n}</button>`;
+  };
+  feature.comments.forEach((c, i) => {
+    if (c.mark && c.image === image.id) add(c.mark, i + 1, c.id, c.resolved);
+  });
+  if (live || mark) add(live || mark, feature.comments.length + 1, null);
+  space.innerHTML = content;
+}
+function drawRail() {
+  const notes = feature.comments,
+    decisions = feature.decisions;
+  const comments = notes
+    .map((c, i) => {
+      const source = feature.images.find((s) => s.id === c.image);
+      return `<article id="note-${c.id}" class="note ${c.resolved ? "resolved" : ""} ${c.id === focusNote ? "focused" : ""}">
+    <div class="row"><button data-do="jump" data-id="${c.id}" class="plain noteLabel"><b>${i + 1}</b>${attr(source?.label || "Feature")}</button>
+    ${closed() ? "" : btn("resolve", c.resolved ? "rotate-ccw" : "check", c.resolved ? "Reopen" : "Resolve", "plain compact", "", `data-id="${c.id}" data-resolved="${c.resolved ? 1 : 0}"`)}</div>
+    <p>${attr(c.message)}</p></article>`;
+    })
+    .join("");
+  const last = decisions[0];
+  $("#rail").innerHTML =
+    `<div class="row railTop"><h2>Feedback <span class="count">${notes.length}</span></h2>
+    ${btn("buildInfo", "history", "", "plain", "Decision history")}${btn("doneFeedback", "x", "", "plain narrow", "Close feedback")}</div>
+    <div class="noteList">${comments || `<div class="empty"><div class="hintIcon">${icon("message-square-text", 25)}<i>+</i></div><h3>No comments yet</h3><p>${closed() ? "This review is read only." : image ? "Tap the screenshot to leave a pin, or write a general comment below." : "Write a comment about this feature below."}</p></div>`}</div>
+    ${
+      closed()
+        ? ""
+        : `<form id="commentBox">
+      ${mark ? `<div class="row anchor"><span>${shapes[mark.kind][1]} · ${attr(image.label)}</span>${btn("unpin", "x", "", "plain", "Remove mark")}</div>` : ""}
+      <textarea id="comment" maxlength="6000" aria-label="Feedback" required rows="3" placeholder="${mark ? "What needs changing here?" : "Add a comment…"}">${attr(feedbackDrafts.get(feature.id) || "")}</textarea>
+      <div class="row"><small>${mark ? "Pinned to screenshot" : "Feature feedback"}</small><button class="send primary" title="Save comment" aria-label="Save comment">${icon("send", 16)}</button></div></form>`
+    }
+    <div class="decision"><div class="row"><h3>Decision</h3>${badge(closed() ? build.status : feature.status)}</div>
+    ${last?.message ? `<p>${attr(last.message)}</p>` : ""}
+    ${
+      closed()
+        ? btn("buildInfo", "history", "View history", "outline full")
+        : `<div class="choices">${btn("decide", "check", "Approve", "accept", "", "data-value=approved")}
+    ${btn("decide", "message-square", "Request changes", "outline", "", "data-value=changes")}
+    ${btn("decide", "x", "Reject", "plain danger", "", "data-value=rejected")}</div>`
+    }</div>`;
+  if (closed()) return;
+  $("#comment").oninput = (e) => feedbackDrafts.set(feature.id, e.target.value);
+  $("#commentBox").onsubmit = async (e) => {
+    e.preventDefault();
+    const text = $("#comment").value.trim();
+    if (!text || e.target.sending) return;
+    e.target.sending = true;
+    const ref = feature.id;
+    try {
+      const saved = await api("features/" + ref + "/comments", {
+        message: text,
+        image: mark ? image.id : null,
+        mark,
+      });
+      feedbackDrafts.delete(ref);
+      if (ref !== feature.id) return;
+      mark = null;
+      focusNote = saved.id;
+      tool = "pin";
+      await sync();
+      drawCanvas();
+      $("#note-" + saved.id)?.scrollIntoView({ block: "nearest" });
+      notify("Feedback saved");
+    } catch (err) {
+      notify(err.message);
+    } finally {
+      e.target.sending = false;
+    }
+  };
+}
+actions.resolve = async (el) => {
+  await api("comments/" + el.dataset.id, { resolved: !Number(el.dataset.resolved) });
+  await sync();
+};
+actions.jump = (el) => {
+  const c = feature.comments.find((n) => n.id === +el.dataset.id);
+  if (!c) return;
+  focusNote = c.id;
+  if (c.image) {
+    image = feature.images.find((i) => i.id === c.image);
+    before = false;
+    mark = null;
+    zoom = 1;
+    drawCanvas();
+    actions.doneFeedback();
+    $(".pin.focused")?.scrollIntoView({ block: "center", inline: "center" });
+  }
+  drawRail();
+  $("#note-" + focusNote)?.scrollIntoView({ block: "nearest" });
+};
+actions.pin = (el) => {
+  focusNote = +el.dataset.id;
+  drawMarks();
+  drawRail();
+  actions.feedback();
+  $("#note-" + focusNote)?.scrollIntoView({ block: "nearest" });
+};
+actions.unpin = () => {
+  mark = null;
+  drawMarks();
+  drawRail();
+};
+actions.image = (el) => {
+  image = feature.images.find((i) => i.id === +el.dataset.id);
+  before = false;
+  zoom = 1;
+  mark = null;
+  tool = "pin";
+  drawCanvas();
+  drawRail();
+};
+actions.after = () => {
+  before = false;
+  drawCanvas();
+};
+actions.prior = () => {
+  before = true;
+  mark = null;
+  drawRail();
+  drawCanvas();
+};
+actions.tool = (el) => {
+  tool = el.dataset.tool;
+  drawCanvas();
+};
+actions.fit = () => {
+  zoom = 1;
+  drawCanvas();
+};
+actions.plus = () => {
+  zoom = Math.min(4, zoom + 0.25);
+  drawCanvas();
+};
+actions.minus = () => {
+  zoom = Math.max(0.5, zoom - 0.25);
+  drawCanvas();
+};
+actions.large = () => {
+  document.body.classList.toggle("enlarged");
+};
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !modal.open) document.body.classList.remove("enlarged");
+});

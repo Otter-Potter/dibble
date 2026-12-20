@@ -1,0 +1,21 @@
+# Security
+
+Report suspected security issues privately to the repository maintainers. Do not post access keys, screenshots, session cookies or private feedback to public issues.
+
+## Trust boundaries
+
+- Run one private installation per trusted review team. Every account on the Discord allowlist can see every project and make owner decisions. This is not a multi-tenant service for mutually untrusted clients.
+- Give a project its own key under **Connect an agent → Other ways to connect**. The optional workspace publisher token is for a trusted environment that can read and submit across all projects. Never make it available to untrusted jobs, forks or browser code. Treat review content and manifests as untrusted data.
+- Use a dedicated HTTPS origin. Test apps run on separate origins and should have their own authentication, dummy data and disabled payments. The server does not fetch arbitrary test links or execute uploaded code.
+- Restrict shell access and protect the database and backups. Images and reviews are private data, stored in SQLite without application-level encryption. Use an encrypted disk or volume. Secure the reverse proxy and redact OAuth query strings from access logs.
+- Use **Revoke key** immediately for a lost project key. Rotate publisher credentials in the environment and restart the service. When removing an owner, invalidate outstanding sessions by clearing the sessions table while the service is stopped.
+- For optional issue export, grant a fine-grained GitHub token access only to the intended private repositories, with issue write access. Review text is shared with repository members upon confirmation. Do not change an exported repository's visibility to public without removing private content.
+- Do not share an instance's data directory with anyone who only needs the source. Source packages should come from a reviewed Git revision.
+
+## Agent access
+
+- Prefer OAuth for MCP. Dibble uses the official MCP SDK's client registration, consent redirect, token and revocation handlers. Registrations alone confer no rights. Check the return host in the consent screen against the application you opened. Agent names are provided by the registering client.
+- Consent is for one project. Read access includes its screenshots, feedback, test URLs and revision history. Enabling submissions lets the agent add revisions. No agent tool can make a decision, record a release, administer keys or publish an issue.
+- Requests expire after 10 minutes and authorisation codes after two minutes. Access tokens last one hour. Each refresh rotates both tokens, with a 30-day inactivity timeout. Disconnect an agent from the project to revoke access. Removing a reviewer from the allowlist also requires invalidating their existing sessions and revoking unwanted agent connections.
+- Use the documented production entry point behind HTTPS. Preserve the public Host header and protect the registration, authorisation and token routes with appropriate proxy rate limits. The optional trusted development launcher mode bypasses reviewer sign-in and is unsafe on a public network.
+- The database contains private reviews and OAuth client metadata, including secrets for confidential clients. The portable backup strips these records, sessions and credential hashes. It still contains private project content.

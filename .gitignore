@@ -1,0 +1,11 @@
+__pycache__/
+.venv/
+.env
+data/
+*.sqlite*
+*.tar.gz
+*.zip
+*.log
+.DS_Store
+
+.ruff_cache/

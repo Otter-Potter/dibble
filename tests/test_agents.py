@@ -1,0 +1,230 @@
+"""Exercise OAuth discovery, consent, tool calls, revocation and portable setup."""
+
+import base64
+import hashlib
+import io
+import json
+import sqlite3
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+from zipfile import ZipFile
+
+from fastapi.testclient import TestClient
+from test_reviews import PROJ, SETTINGS, URL, WRITE, payload
+
+from backup import backup
+from desk import COOKIE, create
+from model import digest, now
+
+CALLBACK = "https://client.example/return"
+
+
+class Agents(unittest.TestCase):
+    def setUp(self):
+        self.folder = self.enterContext(TemporaryDirectory())
+        self.app = create(self.folder, settings=SETTINGS)
+        self.client = self.enterContext(TestClient(self.app, base_url=URL))
+        self.owner = TestClient(self.app, base_url=URL, headers=WRITE)
+        self.addCleanup(self.owner.close)
+        with sqlite3.connect(self.app.state.database) as db:
+            db.execute("INSERT INTO sessions VALUES (?,?,?)", (digest("login"), now() + 3600, "owner"))
+        self.owner.cookies.set(COOKIE, "login")
+        for project in [PROJ, dict(slug="other", name="Other")]:
+            self.owner.post("/desk/projects", json=project).raise_for_status()
+            self.owner.post("/desk/builds", json=payload(project["slug"])).raise_for_status()
+
+    def request_access(self):
+        register = (
+            self.client.post(
+                "/register",
+                json=dict(
+                    client_name="Sample assistant",
+                    redirect_uris=[CALLBACK],
+                    token_endpoint_auth_method="none",
+                ),
+            )
+            .raise_for_status()
+            .json()
+        )
+        self.cid = register["client_id"]
+        verifier = "v" * 50
+        challenge = (
+            base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        )
+        params = dict(
+            response_type="code",
+            redirect_uri=CALLBACK,
+            client_id=self.cid,
+            state="client-state",
+            resource=URL + "/mcp",
+            code_challenge=challenge,
+            code_challenge_method="S256",
+        )
+        self.exchange = dict(
+            client_id=self.cid,
+            grant_type="authorization_code",
+            redirect_uri=CALLBACK,
+            code_verifier=verifier,
+            resource=URL + "/mcp",
+        )
+        result = self.client.get("/authorize", params=params, follow_redirects=False)
+        self.assertTrue(result.is_redirect, result.text)
+        return result.headers["location"]
+
+    def authorise(self, permission="read"):
+        location = self.request_access()
+        self.assertTrue(
+            self.client.get(location, follow_redirects=False)
+            .headers["location"]
+            .startswith("/auth/discord?")
+        )
+        self.assertIn("Sample assistant", self.owner.get(location).text)
+        consent = dict(
+            ticket=parse_qs(urlsplit(location).query)["ticket"][0],
+            permission=permission,
+            project="north",
+        )
+        self.assertEqual(self.client.post("/desk/consent", json=consent, headers=WRITE).status_code, 401)
+        url = self.owner.post("/desk/consent", json=consent).raise_for_status().json()["redirect"]
+        self.assertEqual(self.owner.post("/desk/consent", json=consent).status_code, 404)
+        self.assertTrue(url.startswith(CALLBACK + "?"))
+        response = parse_qs(urlsplit(url).query)
+        self.assertEqual(response["state"], ["client-state"])
+        if permission == "deny":
+            self.assertNotIn("code", response)
+            self.assertEqual(response["error"], ["access_denied"])
+            return
+        self.exchange.update(code=response["code"][0])
+        for wrong in [{"resource": "https://other.example/mcp"}, {"code_verifier": "invalid"}]:
+            self.assertEqual(
+                self.client.post("/token", data={**self.exchange, **wrong}).status_code, 400
+            )
+        result = self.client.post("/token", data=self.exchange).raise_for_status().json()
+        self.assertEqual(self.client.post("/token", data=self.exchange).status_code, 400)
+        return result
+
+    def rpc(self, token, method, params):
+        return self.client.post(
+            "/mcp",
+            headers={
+                "Authorization": "Bearer " + token,
+                "Accept": "application/json, text/event-stream",
+            },
+            json=dict(jsonrpc="2.0", id=1, method=method, params=params),
+        )
+
+    def tool(self, token, name, **kw):
+        result = self.rpc(token, "tools/call", {"name": name, "arguments": kw}).raise_for_status().json()
+        self.assertIn("result", result)
+        return result["result"]
+
+    def test_discovery_and_consent(self):
+        challenge = self.owner.post("/mcp", json={})
+        self.assertEqual(challenge.status_code, 401)
+        self.assertIn("resource_metadata", challenge.headers["www-authenticate"])
+        metadata = self.client.get("/.well-known/oauth-protected-resource/mcp").raise_for_status().json()
+        self.assertEqual(metadata["resource"], URL + "/mcp")
+        self.assertIn(
+            "registration_endpoint", self.client.get("/.well-known/oauth-authorization-server").json()
+        )
+        for address in [
+            "http://client.example/oauth",
+            "javascript:alert(1)",
+            "https://user@other.example/",
+        ]:
+            self.assertEqual(
+                self.client.post("/register", json={"redirect_uris": [address]}).status_code, 400
+            )
+        self.authorise("deny")
+        self.assertFalse(self.owner.get("/desk/projects/north/setup").json()["connections"])
+
+    def test_mcp_permissions_and_screenshot(self):
+        tok = self.authorise()["access_token"]
+        names = [t["name"] for t in self.rpc(tok, "tools/list", {}).json()["result"]["tools"]]
+        self.assertCountEqual(
+            names, ["list_projects", "list_reviews", "get_feedback", "get_screenshot", "submit_review"]
+        )
+        info = self.tool(tok, "list_projects")
+        self.assertFalse(info["isError"], info)
+        self.assertFalse(info["structuredContent"]["can_submit"])
+        self.assertNotIn("other", str(info))
+        self.assertTrue(self.tool(tok, "list_reviews", project="other")["isError"])
+        self.assertTrue(self.tool(tok, "get_feedback", project="north", build=2)["isError"])
+        self.assertTrue(
+            self.tool(tok, "get_screenshot", project="north", build=1, image_id=2)["isError"]
+        )
+        data = self.tool(tok, "get_screenshot", project="north", build=1, image_id=1)
+        self.assertEqual(data["content"][0]["type"], "image")
+        self.assertEqual(
+            base64.b64decode(data["content"][0]["data"]), self.owner.get("/desk/images/1").content
+        )
+        self.assertTrue(self.tool(tok, "submit_review", **payload(revision="8" * 40))["isError"])
+        self.assertEqual(
+            self.client.post(
+                "/desk/builds", headers={**WRITE, "Authorization": "Bearer " + tok}, json=payload()
+            ).status_code,
+            401,
+        )
+
+    def test_submit_refresh_disconnect_and_backup(self):
+        auth = self.authorise("submit")
+        tok = auth["access_token"]
+        result = self.tool(tok, "submit_review", **payload(revision="8" * 40))
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["id"], 3)
+        self.assertTrue(self.tool(tok, "submit_review", **payload("other", "8" * 40))["isError"])
+        self.assertTrue(self.tool(tok, "submit_review", **payload(revision="8" * 40))["isError"])
+        refresh = dict(
+            client_id=self.cid, grant_type="refresh_token", refresh_token=auth["refresh_token"]
+        )
+        renewed = self.client.post("/token", data=refresh).raise_for_status().json()
+        self.assertEqual(self.client.post("/token", data=refresh).status_code, 400)
+        self.assertEqual(self.rpc(tok, "tools/list", {}).status_code, 401)
+        tok = renewed["access_token"]
+        self.assertEqual(
+            self.tool(tok, "get_feedback", project="north", build=3)["structuredContent"]["revision"],
+            "8" * 40,
+        )
+        output = Path(self.folder) / "copy.sqlite3"
+        backup(self.app.state.database, output)
+        with sqlite3.connect(output) as db:
+            for table in ("agent_connections", "agent_clients", "agent_pending"):
+                self.assertFalse(db.execute("SELECT * FROM " + table).fetchall())
+        conn = self.owner.get("/desk/projects/north/setup").json()["connections"][0]
+        self.owner.delete("/desk/projects/north/connections/" + str(conn["id"])).raise_for_status()
+        self.assertEqual(self.rpc(tok, "tools/list", {}).status_code, 401)
+        self.assertEqual(
+            self.client.post(
+                "/token", data={**refresh, "refresh_token": renewed["refresh_token"]}
+            ).status_code,
+            400,
+        )
+
+    def test_portable_setup_and_project_key(self):
+        key = self.owner.post("/desk/projects/north/key", json={}).json()["token"]
+        self.assertEqual(
+            self.tool(key, "list_projects")["structuredContent"]["projects"][0]["slug"], "north"
+        )
+        setup = "/desk/projects/north/setup"
+        info = self.owner.get(setup).json()
+        self.assertEqual(self.client.get(setup + "/codex.zip").status_code, 401)
+        self.assertNotIn(key, str(info))
+        for agent in info["agents"]:
+            if not agent["file"]:
+                continue
+            data = self.owner.get(setup + "/" + agent["id"] + ".zip").raise_for_status().content
+            with ZipFile(io.BytesIO(data)) as files:
+                self.assertIn("review-setup/templates/" + agent["file"], files.namelist())
+                self.assertEqual(
+                    json.loads(files.read("review-setup/templates/.dibble.json")), {"project": "north"}
+                )
+                self.assertTrue(
+                    files.read("review-setup/client/skills/dibble/SKILL.md").startswith(b"---")
+                )
+                self.assertIn(URL + "/mcp", agent["prompt"])
+                for file in files.namelist():
+                    self.assertNotIn(key.encode(), files.read(file))
+        self.owner.delete("/desk/projects/north/key").raise_for_status()
+        self.assertEqual(self.rpc(key, "tools/list", {}).status_code, 401)
