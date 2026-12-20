@@ -185,3 +185,15 @@ The application, skill and client are under the [MIT licence](LICENSE). Inter is
 ### Optional continuous deployment for Otter-Potter/dibble
 
 The [server-side updater](deploy/README.md) follows this public repository's main branch on an existing systemd and Docker Compose installation. It is opt-in and specific to this repository. Other installations continue to update manually.
+
+### Approve & deploy from a review
+
+This option starts off disabled for every project. It uses the repository's existing GitHub Actions pipeline. Configure and test that pipeline first. It must test PR heads, then test and deploy merged pushes to `main`. For Dibble use `check.yml` and keep the existing Coolify workflow secrets and deployment switch in GitHub. Avoid a parallel deploy-on-push webhook that bypasses tests.
+
+1. Create a dedicated GitHub App with webhooks disabled. Give it repository permissions **Contents** and **Pull requests** read/write, **Actions**, **Checks** and **Commit statuses** read-only. Install it only on trusted repositories. Allow merge commits and enforce required tests and reviews on `main` without giving the app a bypass.
+2. Store the app ID in `DEPLOY_APP_ID` and its private PEM key in `DEPLOY_APP_PRIVATE_KEY` as server runtime secrets. Literal `\n` line breaks also work. Restart Dibble. Keep these out of builds, previews and Git. This is separate from reviewer sign-in, agent access and the GitHub export token.
+3. Open a project in Dibble, choose **Project settings**, enable **Approve & deploy**, enter the workflow filename and save. Saving checks access to the linked repository, main branch and active workflow. Disable the option here at any time to restore the usual sharing flow.
+
+After approving every feature and resolving all open comments, select **Approve & deploy**. Verify the GitHub PR, branch and full SHA against the code you reviewed. Choose **Merge & deploy** to authorise that merge, or share feedback instead. Only one matching open PR from the same repository into main is supported. A draft may remain ready for review if branch rules block the merge. Wait for checks or required reviews and reopen the panel. A new head needs a new Dibble review.
+
+Use **Deployment status → Refresh status** to check the main workflow for the merge commit. Dibble recognises the `deploy` job and this repository's Coolify queue step. Other job names may show an unconfirmed deployment. Check Coolify health before recording a release. A failed deployment leaves the PR merged. If a request times out, check GitHub before retrying.

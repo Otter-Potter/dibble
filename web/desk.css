@@ -1896,3 +1896,9 @@ body.sign {
 @media (min-width: 781px) and (max-width: 1240px) {
   .workspace > #panel.rail-panel { padding-inline: 15px; }
 }
+
+.deployment, #panel p { overflow-wrap: anywhere; }
+.deployment code { display: block; margin-top: 12px; font-size: 12px; }
+.deployment label { display: flex; align-items: center; gap: 8px; }
+.deployment input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--good); }
+.deployment a { color: var(--ink); font-weight: 600; text-decoration: underline; }

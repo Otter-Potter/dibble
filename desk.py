@@ -13,6 +13,7 @@ from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 import httpx
+import deployment
 from reviewer_auth import PROVIDERS, RepositoryAccess, configured, identity
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -377,7 +378,12 @@ def create(directory=None, *, cloud=False, settings=None):
         )
         for p in projects:
             p["builds"] = summaries(db, p["slug"])
+            if scope == "owner:" and not cloud:
+                setting = db.execute("SELECT workflow FROM deployment_settings WHERE project=? AND repo=?",
+                                     (p["slug"], p["repo"])).fetchone()
+                p["deployWorkflow"] = setting[0] if setting else None
         return {"projects": projects, "github": bool(github), "cloud": cloud, "origin": base,
+                "deployConfigured": scope == "owner:" and not cloud and deployment.configured(config),
                 "githubPicker": "github" in logins and scope == "owner:"}
 
     @app.post("/desk/projects")
@@ -415,6 +421,8 @@ def create(directory=None, *, cloud=False, settings=None):
         bid: int, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")
     ):
         b = build_for(db, scope, bid)
+        if scope == "owner:" and not cloud:
+            b["merged"] = bool(db.execute("SELECT 1 FROM deployment_merges WHERE build=?", (bid,)).fetchone())
         return {**b, "report": report(b, base)}
 
     @app.get("/desk/images/{iid}")
@@ -721,6 +729,8 @@ def create(directory=None, *, cloud=False, settings=None):
         def allow(item: Consent, db=Depends(database, scope="function")):
             return grant_consent(db, item)
 
+    if not cloud:
+        deployment.register(app, config, owner, database)
     app.mount("/review-static", StaticFiles(directory=ROOT / "web"))
     if cloud:
         # The private preview proxy cannot complete OAuth for third-party clients.

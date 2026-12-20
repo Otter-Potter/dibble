@@ -18,7 +18,7 @@ def backup(source, destination):
             copy.execute("PRAGMA journal_mode=DELETE")
             with copy:
                 copy.execute("DELETE FROM sessions")
-                for table in ("agent_shares", "agent_pending", "agent_extra_projects", "agent_all_projects", "agent_connections", "agent_clients"):
+                for table in ("deployment_settings", "agent_shares", "agent_pending", "agent_extra_projects", "agent_all_projects", "agent_connections", "agent_clients"):
                     if copy.execute(
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)
                     ).fetchone():
