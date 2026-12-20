@@ -27,7 +27,7 @@ python3 review.py feedback${build ? " --build " + build.id : ""}</pre>
     .map(
       (c) => `<div class="choice">
     <span>${attr(c.label)}<small>${attr(c.callback)} · ${c.publish ? "Read and submit" : "Read only"}</small></span>
-    ${btn("disconnect", null, "Disconnect", "plain danger", "", "data-id=" + c.id)}</div>`,
+    <a class="btn outline" href="?agents=1#agent-${c.id}">Manage</a></div>`,
     )
     .join("");
   show(
@@ -84,19 +84,6 @@ actions.copySetup = async (el) => {
     el.innerHTML = icon("check") + "Prompt copied";
     $("#setup-status").textContent = "Paste it into your agent’s chat to start.";
   }
-};
-actions.disconnect = (el) => {
-  const path = "projects/" + project.slug + "/connections/" + el.dataset.id;
-  form(
-    "Disconnect this agent?",
-    `<p>It will lose access to ${attr(project.name)} immediately. Existing reviews stay in Dibble.</p>`,
-    "Disconnect",
-    async () => {
-      await api(path, undefined, "DELETE");
-      await actions.connect();
-    },
-    "reject",
-  );
 };
 actions.key = () =>
   form(

@@ -73,7 +73,7 @@ class Agents(unittest.TestCase):
         self.assertTrue(result.is_redirect, result.text)
         return result.headers["location"]
 
-    def authorise(self, permission="read"):
+    def authorise(self, permission="read", **scope):
         location = self.request_access()
         self.assertTrue(
             self.client.get(location, follow_redirects=False)
@@ -84,7 +84,7 @@ class Agents(unittest.TestCase):
         consent = dict(
             ticket=parse_qs(urlsplit(location).query)["ticket"][0],
             permission=permission,
-            project="north",
+            **(scope or {"project": "north"}),
         )
         self.assertEqual(self.client.post("/desk/consent", json=consent, headers=WRITE).status_code, 401)
         url = self.owner.post("/desk/consent", json=consent).raise_for_status().json()["redirect"]
@@ -201,6 +201,60 @@ class Agents(unittest.TestCase):
             ).status_code,
             400,
         )
+
+    def test_edit_existing_connection_and_revoke(self):
+        auth = self.authorise()
+        token = auth["access_token"]
+        agent = self.owner.get("/desk/agents").json()["connections"][0]
+        self.assertEqual(agent["projects"], ["north"])
+        self.assertFalse(agent["all_projects"])
+        path = "/desk/agents/" + str(agent["id"])
+        update = dict(projects=["north", "other"], publish=True)
+        self.assertEqual(self.client.get("/desk/agents").status_code, 401)
+        key = self.owner.post("/desk/projects/north/key", json={}).json()["token"]
+        headers = {**WRITE, "Authorization": "Bearer " + key}
+        self.assertEqual(self.client.put(path, json=update, headers=headers).status_code, 403)
+        self.assertEqual(self.client.delete(path, headers=headers).status_code, 403)
+        for invalid in [dict(projects=[]), dict(projects=["missing"]), dict(all_projects=True),
+                        dict(all_projects="false")]:
+            self.assertIn(self.owner.put(path, json={**update, **invalid}).status_code, (404, 422))
+        self.assertTrue(self.tool(token, "list_reviews", project="other")["isError"])
+        self.owner.put(path, json=update).raise_for_status()
+        self.assertFalse(self.tool(token, "submit_review", **payload("other", "8"*40))["isError"])
+        self.assertTrue(self.tool(key, "list_reviews", project="other")["isError"])
+        self.assertTrue(self.tool(token, "get_feedback", project="north", build=2)["isError"])
+        self.assertTrue(self.tool(token, "get_screenshot", project="other", build=1, image_id=1)["isError"])
+        legacy = "/desk/projects/north/connections/" + str(agent["id"])
+        self.assertEqual(self.owner.delete(legacy).status_code, 409)
+        self.owner.post("/desk/projects", json=dict(slug="later", name="Later")).raise_for_status()
+        self.assertTrue(self.tool(token, "list_reviews", project="later")["isError"])
+        self.owner.put(path, json=dict(all_projects=True, publish=False)).raise_for_status()
+        self.owner.post("/desk/projects", json=dict(slug="future", name="Future")).raise_for_status()
+        self.assertFalse(self.tool(token, "list_reviews", project="future")["isError"])
+        self.assertTrue(self.tool(token, "submit_review", **payload("other", "9"*40))["isError"])
+        self.owner.put(path, json=dict(projects=["other"], publish=False)).raise_for_status()
+        self.assertTrue(self.tool(token, "list_reviews", project="north")["isError"])
+        self.assertFalse(self.tool(token, "list_reviews", project="other")["isError"])
+        self.owner.delete(path).raise_for_status()
+        self.assertEqual(self.rpc(token, "tools/list", {}).status_code, 401)
+        self.assertEqual(self.owner.get("/desk/agents").json()["connections"], [])
+
+    def test_consent_scopes_and_backup(self):
+        selected = self.authorise(projects=["north", "other"])["access_token"]
+        full = self.authorise("submit", all_projects=True)
+        self.owner.post("/desk/projects", json=dict(slug="third", name="Third")).raise_for_status()
+        self.assertTrue(self.tool(selected, "list_reviews", project="third")["isError"])
+        self.assertFalse(self.tool(selected, "list_reviews", project="other")["isError"])
+        refresh = dict(client_id=self.cid, grant_type="refresh_token", refresh_token=full["refresh_token"])
+        token = self.client.post("/token", data=refresh).raise_for_status().json()["access_token"]
+        result = self.tool(token, "list_projects")["structuredContent"]
+        self.assertEqual({p["slug"] for p in result["projects"]}, {"north", "other", "third"})
+        self.assertFalse(self.tool(token, "submit_review", **payload("third"))["isError"])
+        output = Path(self.folder) / "multi.sqlite3"
+        backup(self.app.state.database, output)
+        with sqlite3.connect(output) as db:
+            for table in ("agent_connections", "agent_all_projects", "agent_extra_projects"):
+                self.assertFalse(db.execute("SELECT * FROM " + table).fetchall())
 
     def test_portable_setup_and_project_key(self):
         key = self.owner.post("/desk/projects/north/key", json={}).json()["token"]

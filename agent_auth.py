@@ -7,6 +7,7 @@ from html import escape
 from typing import Literal
 from urllib.parse import urlsplit
 
+from fastapi import HTTPException
 from fastapi.responses import HTMLResponse
 from mcp.server.auth.provider import (
     AccessToken,
@@ -20,16 +21,72 @@ from mcp.server.auth.provider import (
 )
 from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 
-from model import Input, connect, digest, now, one, rows
+from pydantic import Field, StrictBool
+
+from model import Input, Slug, connect, digest, now, one, rows
 
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 86400
 SCOPES = ["review"]
 
 
-class Consent(Input):
+class ProjectAccess(Input):
+    projects: list[Slug] = Field(default_factory=list)
+    all_projects: StrictBool = False
+
+    def selection(self, db):
+        if self.all_projects:
+            if self.projects:
+                raise HTTPException(422, "Choose either selected projects or all projects.")
+            first = db.execute("SELECT slug FROM projects ORDER BY slug LIMIT 1").fetchone()
+            if first:
+                return [first[0]]
+        elif self.projects:
+            selected = list(dict.fromkeys(self.projects))
+            for slug in selected:
+                one(db, "SELECT slug FROM projects WHERE slug=?", slug)
+            return selected
+        raise HTTPException(422, "Select at least one project.")
+
+    def save_scope(self, db, cid, selected):
+        db.execute("DELETE FROM agent_extra_projects WHERE connection=?", (cid,))
+        db.execute("DELETE FROM agent_all_projects WHERE connection=?", (cid,))
+        if self.all_projects:
+            db.execute("INSERT INTO agent_all_projects(connection) VALUES (?)", (cid,))
+        else:
+            db.executemany(
+                "INSERT INTO agent_extra_projects(connection,project) VALUES (?,?)",
+                [(cid, slug) for slug in selected[1:]],
+            )
+
+
+class AccessUpdate(ProjectAccess):
+    publish: StrictBool
+
+
+def connections(db, slug=None):
+    result = []
+    extras = {}
+    for row in db.execute("SELECT connection,project FROM agent_extra_projects ORDER BY project"):
+        extras.setdefault(row["connection"], []).append(row["project"])
+    for item in rows(
+        db,
+        """SELECT id,label,callback,publish,created,project,
+            EXISTS(SELECT 1 FROM agent_all_projects WHERE connection=c.id) AS all_projects
+            FROM agent_connections c WHERE access IS NOT NULL AND refresh_expiry>? ORDER BY id DESC""",
+        now(),
+    ):
+        primary = item.pop("project")
+        item["all_projects"] = bool(item["all_projects"])
+        item["projects"] = [] if item["all_projects"] else [primary, *extras.get(item["id"], [])]
+        if slug is None or item["all_projects"] or slug in item["projects"]:
+            result.append(item)
+    return result
+
+
+class Consent(ProjectAccess):
     ticket: str
-    project: str
+    project: str = ""  # Support consent pages opened before the upgrade.
     permission: Literal["deny", "read", "submit"]
 
 
@@ -51,11 +108,10 @@ def consent_screen(db, ticket):
     client, params = pending(db, ticket)
     choices = rows(db, "SELECT name,slug FROM projects ORDER BY name")
     options = "".join(
-        f'<option value="{escape(p["slug"])}">{escape(p["name"])} ({escape(p["slug"])})</option>'
+        f'<label class="grant"><input name="projects" type="checkbox" value="{escape(p["slug"])}">'
+        f'<span>{escape(p["name"])} <small>{escape(p["slug"])}</small></span></label>'
         for p in choices
     )
-    if len(choices) != 1:
-        options = '<option value="">Choose a project</option>' + options
     name = escape(client.client_name or "Unnamed agent")
     origin = escape(urlsplit(str(params.redirect_uri)).netloc)
     extra = (
@@ -67,16 +123,21 @@ def consent_screen(db, ticket):
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Connect an agent · Dibble</title>
     <link rel="stylesheet" href="/review-static/desk.css">
+    <link rel="stylesheet" href="/review-static/agents.css">
     <script defer src="/review-static/consent.js"></script></head>
     <body class="sign"><main class="signin permission">
     <img src="/review-static/mark.svg" width="42" alt=""><h1>Connect an agent</h1>
-    <p><bdi>{name}</bdi> wants to read your project’s builds, test links, screenshots and feedback.</p>
+    <p><bdi>{name}</bdi> wants to read builds, test links, screenshots and feedback.</p>
     <div class="return"><small>Returns to</small><strong>{origin}</strong></div>
     <p>Only continue if you started this connection and recognise the address. Anyone can register an app name.</p>
     {extra}
-    <label>Project<select id="project">{options}</select></label>
+    <fieldset><legend>Project access</legend>
+    <label class="grant"><input type="radio" name="scope" checked id="selected">Selected projects only</label>
+    <div id="project-list">{options}</div>
+    <label class="grant"><input type="radio" name="scope" id="all-projects">All current and future projects</label>
+    </fieldset>
     <label class="grant"><input type="checkbox" id="submit">Also allow submitting new builds</label>
-    <p>Only reviewers can make decisions. Disconnect any time under Connect an agent.</p>
+    <p>Only reviewers can make decisions. Manage access in Connected Agents.</p>
     <p id="error" role="alert" class="error"></p>
     <div class="row"><button class="outline" id="deny">Deny</button>
     <button class="primary" id="allow">Connect</button></div>
@@ -90,13 +151,17 @@ def decide(db, item):
     redirect = str(params.redirect_uri)
     if item.permission == "deny":
         return {"redirect": construct_redirect_uri(redirect, error="access_denied", state=params.state)}
-    one(db, "SELECT slug FROM projects WHERE slug=?", item.project)
+    if item.project:
+        if item.projects or item.all_projects:
+            raise HTTPException(422, "Ambiguous project selection.")
+        item.projects = [item.project]
+    selected = item.selection(db)
     code = secrets.token_urlsafe(36)
-    db.execute(
+    cursor = db.execute(
         """INSERT INTO agent_connections(project,client,label,callback,publish,created,request,code,expiry,refresh_expiry)
         VALUES (?,?,?,?,?,?,?,?,?,?)""",
         (
-            item.project,
+            selected[0],
             client.client_id,
             client.client_name or "Unnamed agent",
             urlsplit(redirect).netloc,
@@ -108,6 +173,7 @@ def decide(db, item):
             now() + 120,
         ),
     )
+    item.save_scope(db, cursor.lastrowid, selected)
     return {"redirect": construct_redirect_uri(redirect, code=code, state=params.state)}
 
 
@@ -246,7 +312,9 @@ class Provider:
         key = digest(token)
         with closing(connect(self.path)) as db:
             row = db.execute(
-                "SELECT * FROM agent_connections WHERE access=? AND expiry>?", (key, now())
+                """SELECT c.*, EXISTS(SELECT 1 FROM agent_all_projects WHERE connection=c.id) AS all_projects,
+                    (SELECT group_concat(project) FROM agent_extra_projects WHERE connection=c.id) AS extras
+                    FROM agent_connections c WHERE access=? AND expiry>?""", (key, now())
             ).fetchone()
             if row:
                 return AccessToken(
@@ -256,7 +324,11 @@ class Provider:
                     scopes=SCOPES,
                     expires_at=row["expiry"],
                     subject=row["project"],
-                    claims={"submit": bool(row["publish"])},
+                    claims={
+                        "submit": bool(row["publish"]),
+                        "all_projects": bool(row["all_projects"]),
+                        "extras": row["extras"].split(",") if row["extras"] else [],
+                    },
                 )
             # A manually created single-project key also works for non-OAuth clients.
             row = db.execute("SELECT slug FROM projects WHERE keyhash=?", (key,)).fetchone()

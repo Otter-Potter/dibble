@@ -57,3 +57,13 @@ CREATE TABLE IF NOT EXISTS pr_exports (
     build INTEGER NOT NULL REFERENCES builds(id), repo TEXT NOT NULL, number INTEGER NOT NULL,
     snapshot TEXT NOT NULL, comment INTEGER NOT NULL, PRIMARY KEY(build, repo, number)
 );
+
+-- Existing connections retain their primary project. Extra grants are opt-in.
+CREATE TABLE IF NOT EXISTS agent_extra_projects (
+    connection INTEGER NOT NULL REFERENCES agent_connections(id) ON DELETE CASCADE,
+    project TEXT NOT NULL REFERENCES projects(slug),
+    PRIMARY KEY(connection, project)
+);
+CREATE TABLE IF NOT EXISTS agent_all_projects (
+    connection INTEGER PRIMARY KEY REFERENCES agent_connections(id) ON DELETE CASCADE
+);

@@ -67,6 +67,44 @@ class Browser(unittest.TestCase):
         self.addCleanup(self.browser.close)
         self.errors = []
 
+    def test_connected_agents_settings(self):
+        self.http.post("/desk/projects", json={"slug": "second", "name": "Second Project"},
+                       headers={"X-Review": "1"}).raise_for_status()
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO agent_clients VALUES ('demo','{}',?)", (now(),))
+            db.execute("""INSERT INTO agent_connections
+                (project,client,label,callback,publish,created,access,expiry,refresh_expiry)
+                VALUES ('demo','demo','Codex','client.example',0,?,'fake',?,?)""",
+                       (now(), now()+600, now()+600))
+        for width in (320, 810, 1440):
+            page = self.page(width, ".dashboard", "")
+            page.get_by_role("link", name="Connected Agents").click()
+            page.locator(".agent-card form").wait_for()
+            self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
+            page.locator('[value="demo"]').uncheck()
+            page.get_by_text("Save changes").click()
+            page.get_by_text("Select at least one", exact=False).wait_for()
+            page.locator('[value="second"]').check()
+            page.locator('[name="publish"]').check()
+            page.get_by_text("Save changes").click()
+            page.get_by_text("1 project · Read and submit").wait_for()
+            page.locator('[value="all"]').check()
+            page.get_by_text("Save changes").click()
+            page.locator(".agent-summary").get_by_text("All current", exact=False).wait_for()
+            page.reload()
+            page.locator('[value="all"]:checked').wait_for()
+            page.locator('[value="selected"]').check()
+            page.locator('[value="demo"]').check()
+            page.locator('[name="publish"]').uncheck()
+            page.get_by_text("Save changes").click()
+            page.get_by_text("1 project · Read only").wait_for()
+            if width == 1440:
+                page.locator('[name="disconnect"]').click()
+                page.locator('[name="revoke"]').click()
+                page.get_by_text("No connected agents").wait_for()
+            page.close()
+        self.assertFalse(self.errors)
+
     def test_sign_in(self):
         self.http.cookies.clear()
         for width in (320, 768, 1440):

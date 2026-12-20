@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Resp
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Route
 
-from agent_auth import Consent, consent_screen
+from agent_auth import AccessUpdate, Consent, connections, consent_screen
 from agent_auth import decide as grant_consent
 from agent_tools import server
 from model import (
@@ -622,19 +622,34 @@ def create(directory=None, *, cloud=False, settings=None):
     def skill_download():
         return skill_bundle()
 
-    def connected(db, slug):
-        return rows(
-            db,
-            """SELECT id,label,callback,publish,created FROM agent_connections
-            WHERE project=? AND access IS NOT NULL AND refresh_expiry>? ORDER BY id DESC""",
-            slug,
-            now(),
+    @app.get("/desk/agents", dependencies=[Depends(owner, scope="function")])
+    def agents(db=Depends(database, scope="function")):
+        db.execute("BEGIN")
+        return {"connections": connections(db)}
+
+    @app.put("/desk/agents/{cid}", dependencies=[Depends(owner, scope="function")])
+    def change_access(cid: int, item: AccessUpdate, db=Depends(database, scope="function")):
+        db.execute("BEGIN IMMEDIATE")
+        selected = item.selection(db)
+        updated = db.execute(
+            """UPDATE agent_connections SET project=?, publish=?
+            WHERE id=? AND access IS NOT NULL AND refresh_expiry>?""",
+            (selected[0], item.publish, cid, now()),
         )
+        if not updated.rowcount:
+            raise HTTPException(404, "Connection expired or disconnected.")
+        item.save_scope(db, cid, selected)
+        return {"ok": True}
+
+    @app.delete("/desk/agents/{cid}", dependencies=[Depends(owner, scope="function")])
+    def remove_agent(cid: int, db=Depends(database, scope="function")):
+        db.execute("DELETE FROM agent_connections WHERE id=?", (cid,))
+        return {"ok": True}
 
     @app.get("/desk/projects/{slug}/setup", dependencies=[Depends(owner, scope="function")])
     def instructions(slug: str, db=Depends(database, scope="function")):
         one(db, "SELECT slug FROM projects WHERE slug=?", slug)
-        return {"agents": setup_info(slug, base, local_client), "connections": connected(db, slug)}
+        return {"agents": setup_info(slug, base, local_client), "connections": connections(db, slug)}
 
     @app.get("/desk/projects/{slug}/setup/{agent}.zip", dependencies=[Depends(owner, scope="function")])
     def kit(slug: str, agent: str, db=Depends(database, scope="function")):
@@ -645,6 +660,10 @@ def create(directory=None, *, cloud=False, settings=None):
         "/desk/projects/{slug}/connections/{cid}", dependencies=[Depends(owner, scope="function")]
     )
     def disconnect(slug: str, cid: int, db=Depends(database, scope="function")):
+        db.execute("BEGIN IMMEDIATE")
+        for agent in connections(db, slug):
+            if agent["id"] == cid and (agent["all_projects"] or len(agent["projects"]) > 1):
+                raise HTTPException(409, "Manage shared access under Connected Agents.")
         db.execute("DELETE FROM agent_connections WHERE project=? AND id=?", (slug, cid))
         return {"ok": True}
 

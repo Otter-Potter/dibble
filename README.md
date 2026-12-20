@@ -77,7 +77,7 @@ Tap a saved pin, a feedback number or **Edit** to revise the comment. The screen
 ## Connect an agent
 
 1. Open a project, select **Connect an agent** and choose your assistant. Select **Copy setup prompt** and paste it into your project chat. The prompt contains the project ID, the server address and instructions for adding review rules once. It contains no key.
-2. If your agent supports remote MCP, add the server URL shown by Dibble (for instance `https://reviews.example.org/mcp`). Choose Streamable HTTP and OAuth. Sign in, verify the return address, select the project and choose whether to allow build submissions. Read access is the default. Sign in only for a connection you started.
+2. If your agent supports remote MCP, add the server URL shown by Dibble (for instance `https://reviews.example.org/mcp`). Choose Streamable HTTP and OAuth. Sign in, verify the return address, select one or more projects and choose whether to allow build submissions. Read access is the default. Sign in only for a connection you started.
 3. Ask the agent to check the connection. It should call `list_projects`, match the repository and report the latest review or an empty list. Check the changes to your project files before committing them.
 4. Ask “Submit this build to Dibble” or “Check my reviews”. Feedback is read on demand. Dibble cannot inject messages into an existing AI conversation.
 
@@ -85,7 +85,13 @@ For GitHub projects, the generated instructions use a dedicated branch and draft
 
 To update existing instructions, copy the latest setup prompt again or rerun the current client with `init --instructions`. Each missing section is appended once. Existing instructions are preserved. Setup itself opens no PR and publishes no review.
 
-To disconnect, open **Connect an agent** in the project and select **Disconnect** beside the agent. This invalidates its access and refresh tokens. Existing feedback stays available. Only the reviewer can approve, reject, resolve comments or record a release.
+### Connected Agents
+
+Open **Connected Agents** on the dashboard or project sidebar. Check the agent name and return host, then select the projects it can read. **All current and future projects** automatically includes projects added later. Build submission is a separate permission applying to the whole selection. Save changes and ask the agent to run `list_projects` again. An active OAuth connection can pick up the changes without another login.
+
+Upgrading adds two SQLite tables on startup. Existing OAuth connections keep their original project and submission permission until you edit them. Back up the database before upgrading. Static project keys remain scoped to one project.
+
+To revoke a connection across all its projects, choose **Disconnect** and confirm. This invalidates its access and refresh tokens. Existing feedback stays available. Only the reviewer can approve, reject, resolve comments or record a release.
 
 ### Install the Dibble skill
 
@@ -103,11 +109,11 @@ Choose the preset that matches your installed client. File support and MCP setti
 
 ### MCP tools
 
-Dibble uses the official Python MCP SDK with Streamable HTTP at `/mcp`. It provides OAuth discovery, dynamic client registration, PKCE and one project per connection. Configure a separate connection for each project. For clients that accept static bearer tokens, use a single-project key from **Other ways to connect**. Keep it in the client's secret store.
+Dibble uses the official Python MCP SDK with Streamable HTTP at `/mcp`. It provides OAuth discovery, dynamic client registration, PKCE and project selection per connection. For clients that accept static bearer tokens, use a single-project key from **Other ways to connect**. Keep it in the client's secret store.
 
 | Tool | Purpose |
 | --- | --- |
-| `list_projects` | Check the connected project, repository and submission permission. |
+| `list_projects` | Check authorised projects, linked repositories and submission permission. |
 | `list_reviews` | List revisions, decisions and open note counts, newest first. |
 | `get_feedback` | Read the exact build, feature decisions, notes, IDs and mark coordinates. |
 | `get_screenshot` | Fetch a matching screenshot as a PNG. |
