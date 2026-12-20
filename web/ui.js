@@ -48,7 +48,10 @@ try {
   /* Continue on the current URL if storage is disabled. */
 }
 const query = new URLSearchParams(location.search);
-const modal = $("#modal");
+const panel = document.createElement("section");
+panel.id = "panel";
+panel.setAttribute("aria-labelledby", "panel-title");
+let panelTrigger;
 const touch = matchMedia("(max-width: 1040px)");
 let catalog,
   project,
@@ -83,17 +86,43 @@ async function api(path, body, method) {
   if (!res.ok) throw Error(data.detail || "Could not save. Please try again.");
   return data;
 }
-function show(title, html) {
-  modal.innerHTML = `<div class="row dialog-top"><h2 id="dialog-title">${attr(title)}</h2>${btn("close", "x", "", "plain", "Close")}</div>${html}`;
-  modal.setAttribute("aria-labelledby", "dialog-title");
-  if (!modal.open) modal.showModal();
+function themeButton(compact = false) {
+  const dark = document.documentElement.dataset.theme === "dark";
+  const label = dark ? "Light mode" : "Dark mode";
+  return btn("theme", dark ? "sun" : "moon", compact ? "" : label, compact ? "outline" : "plain left", label);
 }
-actions.close = () => modal.close();
-modal.addEventListener("click", (e) => {
-  if (e.target !== modal) return;
-  const r = modal.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) modal.close();
-});
+actions.theme = (button) => {
+  const root = document.documentElement;
+  root.dataset.theme = root.dataset.theme === "dark" ? "light" : "dark";
+  try {
+    localStorage.setItem("dibble.theme", root.dataset.theme);
+  } catch {
+    notify("Theme changed for this page only.");
+  }
+  button.outerHTML = themeButton(!!button.closest(".dashboard"));
+  $('[data-do="theme"]').focus();
+};
+function show(title, html) {
+  const trigger = document.activeElement;
+  if (!panel.contains(trigger)) {
+    panelTrigger?.removeAttribute("aria-expanded");
+    panelTrigger = trigger.closest("button");
+    panelTrigger?.setAttribute("aria-expanded", "true");
+  }
+  document.body.classList.remove("drawer", "enlarged");
+  $("#app > main").before(panel);
+  panel.innerHTML = `<div class="row panel-top"><h2 id="panel-title" tabindex="-1">${attr(title)}</h2>${btn("close", "x", "", "plain", "Close")}</div>${html}`;
+  panel.scrollTop = 0;
+  $("#panel-title").focus({preventScroll: true});
+}
+actions.close = () => {
+  panel.remove();
+  panel.replaceChildren();
+  panelTrigger?.removeAttribute("aria-expanded");
+  const target = panelTrigger?.offsetWidth ? panelTrigger : $("header [data-do=drawer]");
+  target?.focus({preventScroll: true});
+  panelTrigger = null;
+};
 async function copy(text) {
   try {
     await navigator.clipboard.writeText(text);
@@ -110,6 +139,9 @@ document.addEventListener("click", async (e) => {
   if (!el || el.disabled || el.dataset.busy) return;
   const action = actions[el.dataset.do];
   if (!action) return;
+  if (el === panelTrigger && panel.isConnected) return actions.close();
+  if (el.closest("#side, .dashboard, header") && ["inbox", "history", "newBuild", "newProject", "connect", "handoff"].includes(el.dataset.do))
+    el.focus({preventScroll: true});
   el.dataset.busy = 1;
   try {
     await action(el, e);
@@ -119,11 +151,31 @@ document.addEventListener("click", async (e) => {
     delete el.dataset.busy;
   }
 });
-function projectMenu() {
-  return `<div class="projects">${catalog.projects.map((p) => `<a class="choice" href="?project=${p.slug}">${avatar(p)}<span>${attr(p.name)}<small>${p.builds.length} builds</small></span>${p.slug === project?.slug ? icon("check") : ""}</a>`).join("")}</div>
-  <div class="row foot">${btn("newProject", "plus", "Add project", "primary")}</div>`;
-}
-actions.projects = () => show("Projects", projectMenu());
+const projectMenu = $("#project-menu");
+actions.projects = (trigger) => {
+  if (projectMenu.matches(":popover-open")) return;
+  const rect = trigger.getBoundingClientRect();
+  const width = Math.min(Math.max(264, rect.width), innerWidth - 24);
+  const top = rect.bottom + 6;
+  Object.assign(projectMenu.style, {
+    width: width + "px",
+    left: Math.max(12, Math.min(rect.left, innerWidth - width - 12)) + "px",
+    top: top + "px",
+    maxHeight: Math.min(400, innerHeight - top - 12) + "px",
+  });
+  projectMenu.innerHTML = catalog.projects.map((p) => {
+    const current = p.slug === project?.slug;
+    const count = p.builds.length;
+    return `<a href="?project=${p.slug}" ${current ? 'aria-current="page"' : ""}>
+      ${avatar(p)}<span>${attr(p.name)}<small>${count} ${count === 1 ? "build" : "builds"}</small></span>
+      ${current ? icon("check", 16) : ""}</a>`;
+  }).join("") + btn("newProject", "plus", "Add project", "plain");
+};
+projectMenu.addEventListener("click", () => projectMenu.hidePopover());
+window.addEventListener("resize", () => projectMenu.hidePopover());
+document.addEventListener("scroll", (event) => {
+  if (event.target !== projectMenu && projectMenu.matches(":popover-open")) projectMenu.hidePopover();
+}, true);
 actions.drawer = () => {
   if (document.body.classList.contains("feedback")) document.body.classList.remove("feedback");
   else document.body.classList.toggle("drawer");
@@ -134,9 +186,10 @@ actions.inbox = () => {
     catalog.projects
       .map((p) => {
         const items = p.builds.filter((b) => !b.released && !b.archived);
-        return `<h3 class="section-title">${attr(p.name)}</h3>${items.map((b) => `<a class="choice" href="?build=${b.id}"><span>${attr(b.title)}<small>${attr(b.version)} · ${b.open} open comments</small></span>${badge(b.status)}</a>`).join("") || "<p>No open builds.</p>"}`;
+        if (!items.length) return "";
+        return `<h3 class="section-title">${avatar(p)}${attr(p.name)}</h3>${items.map((b) => `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}><span>${attr(b.title)}<small>${attr(b.version)} · ${b.open} open comments</small></span>${badge(b.status)}</a>`).join("")}`;
       })
-      .join("") || "<p>Connect a project to begin.</p>",
+      .join("") || "<p>No reviews waiting.</p>",
   );
 };
 actions.history = () =>
@@ -145,7 +198,7 @@ actions.history = () =>
     project.builds
       .map(
         (b) =>
-          `<a class="choice" href="?build=${b.id}"><span>${attr(b.title)}<small>${attr(b.version)} · ${dateLabel(b.created)} · ${b.revision.slice(0, 8)}</small></span>${badge(b.status)}</a>`,
+          `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}><span>${attr(b.title)}<small>${attr(b.version)} · ${dateLabel(b.created)} · ${b.revision.slice(0, 8)}</small></span>${badge(b.status)}</a>`,
       )
       .join("") || "<p>No reviews yet.</p>",
   );
@@ -157,7 +210,7 @@ function sidebar() {
   return `<aside id="side"><div class="logoRow">${brand}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">
     <a class="plain left btn" href="/review/">${icon("layers")}Project dashboard</a>
-    ${project ? `<button class="switcher" data-do="projects">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
+    ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
     <button class="plain left" data-do="inbox">${icon("inbox")}Review queue<b class="count">${active}</b></button>
     ${project ? btn("history", "history", "Build history", "plain left") + btn("newBuild", "plus", "New review", "plain left") : ""}
     ${
@@ -167,7 +220,7 @@ function sidebar() {
     ${build.notes ? btn("notes", "file-text", "Release notes", "plain left") : ""}`
         : ""
     }
-    </div><footer>${btn("newProject", "folder-plus", "Add project", "plain left")}
+    </div><footer>${themeButton()}${btn("newProject", "folder-plus", "Add project", "plain left")}
       ${btn("connect", "terminal", "Connect an agent", "plain left")}
       ${catalog.cloud ? "" : agentLink("plain left btn")}
       ${catalog.cloud ? "" : btn("logout", "log-out", "Sign out", "plain left")}
@@ -176,7 +229,7 @@ function sidebar() {
 function header() {
   const ready = canShare();
   return `<header><div class="row titleRow">${btn("drawer", "menu", "", "plain narrow", "Open projects and features")}
-    <button class="plain crumb" data-do="projects">${attr(project?.name || "Projects")}</button>
+    <button class="plain crumb" data-do="projects" popovertarget="project-menu">${attr(project?.name || "Projects")}</button>
     ${build ? `<span class="slash">/</span><button class="plain version" data-do="history">${attr(build.version)}${icon("chevron-down", 15)}</button>` : ""}</div>
     ${
       build
@@ -188,6 +241,7 @@ function header() {
     }</header>`;
 }
 function render() {
+  if (panel.isConnected) actions.close();
   document.title = (build ? feature.title + " · " : "") + "Dibble";
   $("#app").innerHTML = `${sidebar()}<main>${header()}
     ${
@@ -299,7 +353,8 @@ window.addEventListener("DOMContentLoaded", () =>
     }),
 );
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !modal.open) {
+  if (e.key === "Escape" && !projectMenu.matches(":popover-open")) {
+    if (panel.isConnected) return actions.close();
     document.body.classList.remove("drawer", "feedback", "enlarged");
     updatePreviewButton();
   }
