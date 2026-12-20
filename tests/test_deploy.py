@@ -26,9 +26,22 @@ class Deployment(unittest.TestCase):
                 read.return_value = json.dumps({"workflow_runs": [record, dict(record, id=2, **change)]})
                 self.assertFalse(update.verified(self.sha))
 
+    def test_only_exact_merged_pr_for_main(self):
+        pr = dict(merged_at="timestamp", merge_commit_sha=self.sha,
+                  base=dict(ref="main", repo=dict(full_name=update.REPO)))
+        with patch.object(update, "urlopen") as get:
+            read = get.return_value.__enter__.return_value.read
+            for entries in ([], [dict(pr, merged_at=None)], [dict(pr, merge_commit_sha="c" * 40)],
+                            [dict(pr, base=dict(pr["base"], ref="dev"))]):
+                read.return_value = json.dumps(entries)
+                self.assertFalse(update.merged(self.sha))
+            read.return_value = json.dumps([pr])
+            self.assertTrue(update.merged(self.sha))
+
     def test_failure_restores_previous_and_quarantines_revision(self):
         with (patch.object(update, "head", return_value=self.sha),
               patch.object(update, "verified", return_value=True),
+              patch.object(update, "merged", return_value=True),
               patch.object(update, "run", side_effect=["cid", "", "REVIEW_URL=https://example.org",
                                                        "old-image", "cid", "", "cid", ""]),
               patch.object(update, "build") as build, patch.object(update, "backup") as backup,

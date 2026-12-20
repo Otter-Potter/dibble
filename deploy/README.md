@@ -1,6 +1,6 @@
 # Deploying the upstream main branch
 
-This opt-in installer trusts **Otter-Potter/dibble** to publish application code to your server. Do not install it for a fork. Require pull requests and a passing GitHub Actions `test` check on main. Restrict write access and review changes to application code, dependencies and workflows. Any successful push to main, including a direct push or administrator bypass, is a release. Review decisions inside Dibble never trigger deployment.
+This opt-in installer trusts **Otter-Potter/dibble** to publish application code to your server. Do not install it for a fork. Require pull requests and a passing GitHub Actions `test` check on main. Restrict write access and review changes to application code, dependencies and workflows. Only the current main commit from a merged PR with successful push CI is eligible. Direct commits are skipped. Use a merge commit or squash merge so GitHub can identify the resulting SHA. Review decisions inside Dibble never trigger deployment.
 
 ## Install once
 
@@ -12,7 +12,7 @@ From the checkout on the server run:
 sudo bash deploy/install.sh
 ```
 
-The timer checks every two minutes after each run. No inbound webhook, GitHub write token, self-hosted Actions runner or SSH key is required. The first run also tests and replaces the manually built image. The timer retries while CI is pending or GitHub is unavailable. GitHub's public API rate limits apply. The workstation checkout is independent of deployment.
+The timer checks every two minutes after each run. No inbound webhook, GitHub write token, self-hosted Actions runner or SSH key is required. The first eligible run also tests and replaces the manually built image. The timer retries while CI is pending or GitHub is unavailable. GitHub's public API rate limits apply. The workstation checkout is independent of deployment.
 
 ## What changes
 

@@ -41,6 +41,14 @@ def verified(sha):
             and latest["head_repository"]["full_name"] == REPO)
 
 
+def merged(sha):
+    url = "https://api.github.com/repos/" + REPO + "/commits/" + sha + "/pulls"
+    with urlopen(Request(url, headers={"User-Agent": "dibble-deploy"}), timeout=20) as reply:
+        pulls = json.load(reply)
+    return any(pr["merged_at"] and pr["merge_commit_sha"] == sha and pr["base"]["ref"] == "main"
+               and pr["base"]["repo"]["full_name"] == REPO for pr in pulls)
+
+
 def build(sha, tag):
     # Send only the committed source to Docker. Never include the production .env.
     with tempfile.TemporaryDirectory() as folder:
@@ -112,6 +120,9 @@ def deploy():
         return
     if not verified(sha):
         print("Waiting for successful main CI", sha)
+        return
+    if not merged(sha):
+        print("No matching merged pull request for", sha)
         return
     origin = inspect('{{range .Config.Env}}{{println .}}{{end}}')
     origin = next(line[11:] for line in origin.splitlines() if line.startswith("REVIEW_URL="))
