@@ -74,6 +74,19 @@ class Deployment(unittest.TestCase):
         self.api.get.assert_not_called()
         self.assertIsNone(self.saved())
 
+    def test_publisher_is_selected_automatically_among_checks(self):
+        self.files = {
+            "checks.yml": b"on: [push, pull_request]\njobs:\n  test: {}",
+            "preview.yml": b"on: [push, pull_request]\njobs:\n  deploy-preview: {}",
+            "website.yml": WORKFLOW,
+        }
+        self.client.put(SETTINGS, json={"enabled": True}).raise_for_status()
+        self.assertEqual(self.saved(), "website.yml")
+        choices = self.client.get(SETTINGS + "/workflows").raise_for_status().json()["choices"]
+        self.assertEqual(len(choices), 3)
+        self.api.post.assert_not_called()
+        self.api.put.assert_not_called()
+
     def test_ambiguous_workflows_require_a_valid_choice(self):
         self.files["docs.yaml"] = WORKFLOW
         result = self.client.put(SETTINGS, json={"enabled": True})
@@ -82,6 +95,8 @@ class Deployment(unittest.TestCase):
         choices = result.json()["choices"]
         self.assertEqual([c["workflow"] for c in choices], ["check.yml", "docs.yaml"])
         self.assertEqual(self.client.get(SETTINGS + "/workflows").json()["choices"], choices)
+        self.files["test.yml"] = b"on: [push, pull_request]\njobs:\n  test: {}"
+        self.assertEqual(self.client.put(SETTINGS, json={"enabled": True}).json()["choices"], choices)
         self.client.put(SETTINGS, json={"enabled": True, "workflow": "docs.yaml"}).raise_for_status()
         del self.files["check.yml"]
         for filename, status in [("check.yml", 409), ("preview.yml", 409), ("../docs.yaml", 422)]:
@@ -103,7 +118,7 @@ class Deployment(unittest.TestCase):
                 self.files["ci.yaml"] = f"on: {events}\njobs:\n  deploy: {{}}".encode()
                 res = self.client.put(SETTINGS, json={"enabled": True, "workflow": "ci.yaml"})
                 self.assertEqual(res.status_code, 409)
-                self.assertIn("pushes to main", res.json()["detail"])
+                self.assertIn("publish updates from main", res.json()["detail"])
                 self.assertIsNone(self.saved())
 
     def test_disabled_workflow_and_merge_rules(self):
@@ -119,7 +134,7 @@ class Deployment(unittest.TestCase):
         self.api.get.side_effect = disabled
         res = self.client.put(SETTINGS, json={"enabled": True})
         self.assertEqual(res.status_code, 409)
-        self.assertIn("Enable a workflow", res.json()["detail"])
+        self.assertIn("Open GitHub Actions", res.json()["detail"])
         self.assertIsNone(self.saved())
 
     def enable(self):
@@ -202,7 +217,8 @@ class Credentials(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 with github({"DEPLOY_APP_ID": "12", "DEPLOY_APP_PRIVATE_KEY": "fake"}, PROJ["repo"], setup=True):
                     self.fail("No token should be issued")
-            self.assertIn("access to " + PROJ["repo"], error.exception.detail)
+            self.assertIn("permission to see " + PROJ["repo"], error.exception.detail)
+            self.assertIn("Allow access on GitHub", error.exception.detail)
             api.post.assert_not_called()
 
     def test_app_token_scope(self):

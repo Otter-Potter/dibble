@@ -51,7 +51,7 @@ def github(config, repo, *, setup=False):
                           headers={"Authorization": "Bearer " + signed}) as client:
             installation = client.get(f"/repos/{repo}/installation")
             if installation.status_code == 404:
-                raise HTTPException(502, f"Give the deployment GitHub App access to {repo}, then save again.")
+                raise HTTPException(502, f"Dibble needs permission to see {repo}. Allow access on GitHub, then try again.")
             installation = installation.raise_for_status().json()
             token = client.post(
                 f"/app/installations/{int(installation['id'])}/access_tokens",
@@ -71,12 +71,13 @@ def github(config, repo, *, setup=False):
             409: "The PR changed. Review the latest revision before merging.",
             422: "GitHub rejected this request. Check the PR and app permissions.",
         }.get(code, "GitHub could not confirm the request. Check the PR before retrying.")
-        if setup and code != 401:
+        if setup:
             message = {
-                403: "GitHub denied access. Check the deployment app’s Contents and Actions permissions.",
-                404: f"Check the deployment app’s access to {repo} and its GitHub Actions workflows.",
-                422: "Accept the deployment app’s requested repository permissions in GitHub, then save again.",
-            }.get(code, "GitHub could not verify this repository. Try saving again.")
+                401: "Dibble couldn’t sign in to GitHub. Ask your administrator to reconnect it.",
+                403: "GitHub blocked the check. Make sure Dibble can read this project and its GitHub Actions.",
+                404: f"Dibble couldn’t find {repo} or its GitHub Actions. Check access on GitHub, then try again.",
+                422: "Accept Dibble’s permission request on GitHub, then try again.",
+            }.get(code, "GitHub couldn’t check this project. Try again in a moment.")
         raise HTTPException(502, message) from exc
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
         raise HTTPException(502, "GitHub did not confirm the request. Check GitHub before retrying.") from exc
@@ -146,29 +147,29 @@ def workflow_choices(client, repo, selected=None):
     ref = branch.raise_for_status().json()["commit"]["sha"]
     # Actions can list old workflows and workflows from other branches.
     folder = client.get(root + "/contents/.github/workflows", params={"ref": ref})
-    require(folder.status_code != 404, "Add a GitHub Actions workflow on main that tests pull requests and deploys on push.")
+    require(folder.status_code != 404, "This project needs a way to publish updates. Ask your developer to set up GitHub Actions.")
     files = {f["path"] for f in folder.raise_for_status().json() if f["type"] == "file"}
-    active = []
+    active = {}
     for page in range(1, 11):
         result = get(client, root + "/actions/workflows", per_page=100, page=page)
         for item in result["workflows"]:
             filename = item["path"].removeprefix(".github/workflows/")
             if (item["state"] == "active" and item["path"] in files
                     and re.fullmatch(WORKFLOW_FILE, filename)):
-                active.append({"name": item["name"], "workflow": filename})
+                active[filename] = {"name": item["name"], "workflow": filename}
         if page * 100 >= result["total_count"]:
             break
     else:
         raise HTTPException(409, "Too many GitHub workflows to check. Remove unused workflows and try again.")
-    require(active, "Enable a workflow on main in GitHub Actions, then save again.")
+    require(active, "No publishing options are active. Open GitHub Actions and enable publishing, then try again.")
     if selected:
-        active = [c for c in active if c["workflow"] == selected]
-        require(active, "This workflow is no longer active on main. Choose another workflow.")
+        require(selected in active, "This option is no longer available. Choose another way to publish.")
     elif len(active) > 20:
         # Bound GitHub requests for large repositories. Check the chosen file on save.
-        return active
+        return list(active.values())
     choices = []
-    for candidate in active:
+    candidates = [active[selected]] if selected else active.values()
+    for candidate in candidates:
         path = root + "/contents/.github/workflows/" + candidate["workflow"]
         raw = client.get(path, params={"ref": ref}, headers={"Accept": "application/vnd.github.raw+json"})
         content = raw.raise_for_status().content
@@ -176,7 +177,7 @@ def workflow_choices(client, repo, selected=None):
             deploys = inspect_workflow(content)
             if deploys is not None:
                 choices.append({**candidate, "suggested": deploys})
-    require(choices, "Use a workflow on main that runs on pull requests and pushes to main, then save again.")
+    require(choices, "Ask your developer to set up GitHub Actions to check pull requests and publish updates from main.")
     return choices
 
 
@@ -325,11 +326,15 @@ def register(app, config, owner, database):
             return {"enabled": False}
         with github(config, repo, setup=True) as client:
             choices = workflow_choices(client, repo, item.workflow)
-        if not item.workflow and (len(choices) != 1 or not choices[0]["suggested"]):
-            detail = ("Choose the workflow that deploys to main." if len(choices) > 1 else
-                      "Dibble found checks but could not identify a deployment job. Select this workflow only if it also deploys to production.")
-            return JSONResponse({"detail": detail, "choices": choices},
-                                status_code=409)
+        if not item.workflow:
+            # Ignore checks-only matches when a publisher is available. The
+            # manual picker still offers all compatible workflows as overrides.
+            publishers = [c for c in choices if c.get("suggested")]
+            if len(publishers) != 1:
+                detail = ("Choose what you publish so Dibble can track it after you approve." if publishers else
+                          "Dibble found tests but couldn’t tell what publishes your project. Only choose an option if you’re sure.")
+                return JSONResponse({"detail": detail, "choices": publishers or choices}, status_code=409)
+            choices = publishers
         db.execute("INSERT OR REPLACE INTO deployment_settings VALUES (?,?,?)",
                    (slug, repo, choices[0]["workflow"]))
         return {"enabled": True, **choices[0]}

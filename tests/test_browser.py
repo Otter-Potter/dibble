@@ -34,14 +34,14 @@ class Browser(unittest.TestCase):
             requests.append((route.request.method, body))
             result = {"enabled": body["enabled"]}
             if body["enabled"]:
-                result.update(workflow="website.yml", name="Website checks and publishing")
+                result.update(workflow="website.yml", name="Website checks and publishing", suggested=True)
             route.fulfill(json=result)
 
         path = "**/desk/projects/demo/deployment"
         p.route(path, save)
         p.route(path + "/workflows", lambda route: route.fulfill(json={"choices": [
-            {"name": "Publish", "workflow": "website.yml"},
-            {"name": "Publish documentation", "workflow": "docs.yml"},
+            {"name": "Website checks and publishing", "workflow": "website.yml", "suggested": True},
+            {"name": "Publish documentation", "workflow": "docs.yml", "suggested": True},
         ]}))
         settings = p.get_by_role("button", name="Project settings")
         submit = p.get_by_role("button", name="Save settings")
@@ -58,7 +58,13 @@ class Browser(unittest.TestCase):
         with p.expect_request(path + "/workflows") as lookup:
             p.get_by_role("button", name="Change workflow").click()
         self.assertEqual(lookup.value.method, "GET")
-        self.assertIn("Publish documentation", p.locator("select[name=workflow]").text_content())
+        p.get_by_text("What are you publishing?", exact=True).wait_for()
+        website = p.get_by_role("radio", name="Website", exact=True)
+        docs = p.get_by_role("radio", name="Documentation", exact=True)
+        self.assertEqual(website.get_attribute("value"), "website.yml")
+        self.assertTrue(website.is_checked())
+        self.assertEqual(docs.get_attribute("value"), "docs.yml")
+        self.assertFalse(docs.is_checked())
         enabled.uncheck()
         submit.click()
         p.locator("#panel").wait_for(state="hidden")
@@ -69,9 +75,10 @@ class Browser(unittest.TestCase):
         with patch("deployment.configured", return_value=True):
             p = self.page(390)
         requests = []
-        problem = "Give the deployment GitHub App access to example/demo."
-        choices = [{"name": "Publish", "workflow": "website.yml"},
-                   {"name": "Publish <docs>", "workflow": "docs.yml"}]
+        problem = "Dibble needs permission to see example/demo. Allow access on GitHub, then try again."
+        choices = [{"name": "Website checks and publishing", "workflow": "website.yml", "suggested": True},
+                   {"name": "Publish documentation", "workflow": "docs.yml", "suggested": True},
+                   {"name": "Custom <em>release</em>", "workflow": "custom.yml", "suggested": False}]
 
         def save(route):
             requests.append(route.request.post_data_json)
@@ -79,7 +86,8 @@ class Browser(unittest.TestCase):
                 route.fulfill(status=502, json={"detail": problem})
             elif len(requests) == 2:
                 route.fulfill(status=409, json={
-                    "detail": "Choose the workflow that deploys to main.", "choices": choices})
+                    "detail": "Choose what you publish so Dibble can track it after you approve.",
+                    "choices": choices})
             else:
                 route.fulfill(json={"enabled": True, **choices[0]})
 
@@ -90,12 +98,22 @@ class Browser(unittest.TestCase):
         submit = p.get_by_role("button", name="Save settings")
         submit.click()
         p.get_by_text(problem).wait_for()
-        submit.click()
-        picker = p.locator("select[name=workflow]")
-        self.assertIn("Publish <docs>", picker.text_content())
-        self.assertEqual(picker.input_value(), "")
+        help_links = p.locator(".workflow-help")
+        for label, path in [("Allow access on GitHub", "settings/installations"),
+                            ("Open GitHub Actions", "example/demo/actions")]:
+            link = help_links.get_by_role("link", name=label)
+            self.assertEqual(link.get_attribute("href"), "https://github.com/" + path)
+            self.assertGreaterEqual(link.bounding_box()["height"], 44)
+        p.get_by_role("button", name="Try again").click()
+        p.get_by_text("What are you publishing?", exact=True).wait_for()
+        self.assertFalse(help_links.is_visible())
+        self.assertTrue(submit.is_enabled())
+        self.assertEqual(p.locator("input[type=radio][name=workflow]:checked").count(), 0)
+        self.assertIn("Custom <em>release</em>", p.locator("#panel").inner_text())
+        self.assertEqual(p.locator("#panel em").count(), 0)
         self.assertTrue(p.locator("#panel").evaluate("el => el.scrollWidth <= el.clientWidth"))
-        picker.select_option("website.yml")
+        p.get_by_text("Website", exact=True).click()
+        self.assertTrue(p.locator('input[type=radio][name=workflow][value="website.yml"]').is_checked())
         self.assertEqual(requests, [{"enabled": True}, {"enabled": True}])
         submit.click()
         p.locator("#panel").wait_for(state="hidden")

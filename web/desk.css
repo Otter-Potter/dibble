@@ -1918,6 +1918,37 @@ body.sign {
 .saved-workflow svg { color: var(--good); }
 .saved-workflow button { margin-left: auto; padding-inline: 5px; }
 .workflow-setup p { color: var(--muted); }
-.workflow-help { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
-.workflow-help a { color: var(--ink); text-decoration: underline; }
+#panel .publish-options { border: 0; padding: 0; }
+.publish-options legend { font-size: 14px; font-weight: 650; padding: 0; }
+.publish-option, .workflow-help .btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 45px;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  background: var(--sidebar);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.publish-option { margin: 8px 0 0; }
+.publish-option input {
+  order: 1;
+  flex: none;
+  margin: 0 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  accent-color: var(--good);
+}
+.publish-option:hover, .workflow-help .btn:hover { background: var(--hover); border-color: var(--accent); }
+.publish-option:has(:checked) { border-color: var(--good); background: var(--positive); }
+.publish-option:has(:checked) svg { color: var(--good); }
+.workflow-help { display: grid; gap: 8px; }
+.workflow-help .btn { justify-content: start; }
+.workflow-help .btn:first-child { background: var(--dim); color: var(--selected); border-color: var(--accent); }
+.workflow-help .btn:first-child:hover { background: var(--hover); }
+.workflow-help svg:first-child { color: var(--accent); }
+.workflow-help svg:last-child { margin-left: auto; }
 .error:empty + .workflow-help { display: none; }
