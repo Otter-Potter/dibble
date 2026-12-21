@@ -65,7 +65,13 @@ let catalog,
   focusNote = null;
 let timer;
 const actions = {};
-const closed = () => !!(build?.released || build?.archived);
+let compactSidebar = false;
+try {
+  compactSidebar = localStorage.getItem("dibble.sidebar") === "compact";
+} catch {
+  // The toggle still works when browser storage is unavailable.
+}
+const closed = (b = build) => !!(b?.submitted || b?.merged || b?.released || b?.archived);
 function notify(msg) {
   clearTimeout(timer);
   $("#notice").textContent = msg;
@@ -184,43 +190,60 @@ actions.drawer = () => {
   if (document.body.classList.contains("feedback")) document.body.classList.remove("feedback");
   else document.body.classList.toggle("drawer");
 };
-actions.inbox = () => {
-  show(
-    "Review queue",
-    (project ? [project] : catalog.projects)
-      .map((p) => {
-        const items = p.builds.filter((b) => !b.released && !b.archived);
-        if (!items.length) return "";
-        return `<h3 class="section-title">${avatar(p)}${attr(p.name)}</h3>${items.map((b) => `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}><span>${attr(b.title)}<small>${attr(b.version)} · ${b.open} open comments</small></span>${badge(b.status)}</a>`).join("")}`;
-      })
-      .join("") || "<p>No reviews waiting.</p>",
-  );
+function sidebarToggle() {
+  return btn("toggleSidebar", compactSidebar ? "expand-sidebar" : "collapse-sidebar",
+    "", "plain sidebar-toggle", compactSidebar ? "Expand sidebar" : "Collapse sidebar",
+    `aria-expanded="${!compactSidebar}" aria-controls="side"`);
+}
+actions.toggleSidebar = (button) => {
+  compactSidebar = !compactSidebar;
+  $("#side").classList.toggle("compact", compactSidebar);
+  button.outerHTML = sidebarToggle();
+  $(".sidebar-toggle").focus({ preventScroll: true });
+  try {
+    localStorage.setItem("dibble.sidebar", compactSidebar ? "compact" : "expanded");
+  } catch {
+    notify("Sidebar changed for this page only.");
+  }
 };
-actions.history = () =>
-  show(
-    "Build history",
-    project.builds
-      .map(
-        (b) =>
-          `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}><span>${attr(b.title)}<small>${attr(b.version)} · ${dateLabel(b.created)} · ${b.revision.slice(0, 8)}</small></span>${badge(b.status)}</a>`,
-      )
-      .join("") || "<p>No reviews yet.</p>",
-  );
+const queueProjects = () => project ? [project] : catalog.projects;
+function buildChoice(b, detail) {
+  return `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}>
+    <span>${attr(b.title)}<small>${attr(b.version)} · ${attr(detail)}</small></span>${badge(b.status)}</a>`;
+}
+actions.inbox = () => {
+  const sections = queueProjects().map((p) => {
+    const items = pendingReviews(p);
+    if (!items.length) return "";
+    const links = items.map((b) => {
+      const notes = b.open + (b.open === 1 ? " open comment" : " open comments");
+      return buildChoice(b, b.undecided === 0 ? "Finish review" : notes);
+    });
+    return `<h3 class="section-title">${avatar(p)}${attr(p.name)}</h3>${links.join("")}`;
+  });
+  show("Review queue", sections.join("") || "<p>No reviews waiting.</p>");
+};
+actions.history = () => {
+  const links = project.builds.map((b) => {
+    const state = b.merged ? " · Merged" : b.submitted ? " · Shared" : "";
+    return buildChoice(b, dateLabel(b.created) + " · " + b.revision.slice(0, 8) + state);
+  });
+  show("Build history", links.join("") || "<p>No reviews yet.</p>");
+};
 const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
-const canShare = () => !build?.archived && !!build?.features.length && build.features.every(decided);
+const canShare = () => !closed() && !!build?.features.length && build.features.every(decided);
 function sidebar() {
-  const active = project ? pendingReviews(project).length : 0;
   const progress = build?.features.filter(decided).length;
-  return `<aside id="side"><div class="logoRow">${brand}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
+  return `<aside id="side" class="${compactSidebar ? "compact" : ""}"><div class="logoRow">${brand}${sidebarToggle()}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">
-    <a class="plain left btn" href="/review/">${icon("layers")}Project dashboard</a>
-    ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
-    <button class="plain left" data-do="inbox">${icon("inbox")}Review queue<b class="count">${active}</b></button>
+    <a class="plain left btn" href="/review/">${icon("layers")}All projects${queueCount()}</a>
+    ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu" title="${attr(project.name)}">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
+    <button class="plain left" data-do="inbox">${icon("inbox")}Review queue${queueCount(queueProjects())}</button>
     ${project ? btn("history", "history", "Build history", "plain left") + btn("newBuild", "plus", "New review", "plain left") : ""}
     ${
       build
         ? `<div class="divider"></div><div class="row caps">Features<span>${progress} / ${build.features.length}</span></div>
-    <div class="features">${build.features.map((f) => `<button data-do="feature" data-id="${f.id}" class="plain feat ${feature.id === f.id ? "selected" : ""}" ${feature.id === f.id ? 'aria-current="page"' : ""}><span class="${f.status}" title="${lab[f.status]}">${icon(glyph[f.status], 16)}</span><span>${attr(f.title)}</span>${f.comments.filter((c) => !c.resolved).length ? `<b class="count">${f.comments.filter((c) => !c.resolved).length}</b>` : ""}</button>`).join("")}</div>
+    <div class="features">${build.features.map((f) => `<button data-do="feature" data-id="${f.id}" class="plain feat ${feature.id === f.id ? "selected" : ""}" ${feature.id === f.id ? 'aria-current="page"' : ""}><span class="${f.status}" title="${lab[f.status]}">${icon(glyph[f.status], 16)}</span><span title="${attr(f.title)}">${attr(f.title)}</span>${f.comments.filter((c) => !c.resolved).length ? `<b class="count">${f.comments.filter((c) => !c.resolved).length}</b>` : ""}</button>`).join("")}</div>
     ${build.notes ? btn("notes", "file-text", "Release notes", "plain left") : ""}`
         : ""
     }
@@ -229,7 +252,11 @@ function sidebar() {
       ${btn("connect", "terminal", "Connect an agent", "plain left")}
       ${catalog.cloud ? "" : agentLink("plain left btn")}
       ${catalog.cloud ? "" : btn("logout", "log-out", "Sign out", "plain left")}
-    </footer></aside><button class="scrim" aria-label="Close navigation" data-do="drawer"></button>`;
+    </footer></aside>`;
+}
+function mobileActions() {
+  return btn("feedback", "message-square", "Feedback (" + feature.comments.length + ")", "outline") +
+    (closed() ? btn("buildInfo", "history", "History", "primary") : btn("decide", "check-check", "Review", "primary"));
 }
 function header() {
   const ready = canShare();
@@ -247,7 +274,7 @@ function header() {
 function render() {
   if (panel.isConnected) actions.close();
   document.title = (build ? feature.title + " · " : "") + "Dibble";
-  $("#app").innerHTML = `${sidebar()}<main>${header()}
+  $("#app").innerHTML = `${sidebar()}<button class="scrim" aria-label="Close navigation" data-do="drawer"></button><main>${header()}
     ${
       !build
         ? `<div class="sign"><section class="signin">${icon("layers", 38)}<h1>${attr(project?.name || "Your first project")}</h1>
@@ -260,7 +287,7 @@ function render() {
       </div><h1>${attr(feature.title)}</h1>${feature.summary ? `<p>${attr(feature.summary)}</p>` : ""}
       </div><div id="canvas"></div></section>
       <aside id="rail"></aside>
-      <div class="mobileDock">${btn("feedback", "message-square", "Feedback (" + feature.comments.length + ")", "outline")}${btn("decide", "check-check", closed() ? "History" : "Review", "primary")}</div>
+      <div class="mobileDock">${mobileActions()}</div>
     </div>`
     }
   </main>`;
@@ -310,17 +337,31 @@ actions.logout = async () => {
   location.reload();
 };
 async function sync() {
+  const wasClosed = closed();
   const [fresh, data] = await Promise.all([api("builds/" + build.id), api("projects")]);
   build = fresh;
   catalog = data;
   project = catalog.projects.find((p) => p.slug === build.project);
   feature = build.features.find((f) => f.id === feature.id);
   if (image) image = feature.images.find((i) => i.id === image.id);
-  $("#side").outerHTML = sidebar().split('<button class="scrim"')[0];
+  refreshReview(wasClosed !== closed());
+}
+// Use the confirmed handoff immediately, even if the reviewer closed the panel
+// while the request was in flight. Keep the receipt or deployment panel open.
+function finishReview(state) {
+  Object.assign(build, state);
+  Object.assign(project.builds.find(b => b.id === build.id), state);
+  refreshReview(true);
+}
+function refreshReview(redraw) {
+  $("#side").outerHTML = sidebar();
   $("header").outerHTML = header();
-  $(".mobileDock button").innerHTML = icon("message-square") + "Feedback (" + feature.comments.length + ")";
+  $(".mobileDock").innerHTML = mobileActions();
+  if (redraw) {
+    mark = null;
+    drawCanvas();
+  } else drawMarks();
   drawRail();
-  drawMarks();
 }
 async function loadReview() {
   catalog = await api("projects");
@@ -330,7 +371,7 @@ async function loadReview() {
   project =
     catalog.projects.find((p) => p.builds.some((b) => b.id === bid)) ||
     catalog.projects.find((p) => p.slug === query.get("project")) ||
-    catalog.projects.find((p) => p.builds.some((b) => !b.archived && !b.released)) ||
+    catalog.projects.find((p) => pendingReviews(p).length) ||
     catalog.projects[0];
   const b = bid || project?.builds[0]?.id;
   if (!b) {

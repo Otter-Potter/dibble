@@ -1,11 +1,16 @@
 "use strict";
 
 function reviewAction(ready) {
-  if (build.merged)
+  if (build.merged && !catalog.cloud)
     return btn("deployment", "rocket", "Deployment status", "outline share", "Deployment status");
-  const enabled = project.deployWorkflow && !closed();
-  if (enabled && ready && build.status === "approved")
+  const enabled = project.deployWorkflow && !build.merged && !build.released && !build.archived;
+  // Previously shared approvals can still be deployed after a project opts in.
+  if (enabled && (ready || build.submitted) && build.status === "approved")
     return btn("deployment", "rocket", "Approve & deploy", "accept share", "Approve & deploy");
+  if (build.submitted === "agent")
+    return btn("receipt", "check", "Shared", "outline share", "View sharing receipt");
+  if (closed())
+    return btn("buildInfo", "history", "History", "outline share", "Review history");
   const label = enabled ? "Share feedback" : "Share review";
   return btn("handoff", "send", label, ready ? "accept share" : "outline share",
     label, ready ? "" : 'disabled aria-description="Record a decision for every feature to share this review."');
@@ -75,7 +80,7 @@ actions.deployment = async () => {
       <p>The merge triggers <strong>${attr(workflow)}</strong> for production. A failed deployment won’t undo the merge.</p>
       <p class="error" role="alert"></p>
       <button type="button" id="confirm-merge" class="accept full">${icon("rocket")}Merge &amp; deploy</button>
-      ${btn("handoff", "send", "Share feedback instead", "plain full")}`, "replace");
+      ${canShare() ? btn("handoff", "send", "Share feedback instead", "plain full") : ""}`, "replace");
     const button = $("#confirm-merge");
     const error = $("#panel [role=alert]");
     button.onclick = async () => {
@@ -83,10 +88,7 @@ actions.deployment = async () => {
       button.textContent = "Checking and merging…";
       try {
         const result = await api(path, {number, revision, snapshot});
-        if (build?.id === id) {
-          build.merged = true;
-          $("header").outerHTML = header();
-        }
+        if (build?.id === id) finishReview({merged: true});
         if (button.isConnected) deploymentStatus({...result, state: "waiting"});
         else notify("Merged PR #" + number + ". Check GitHub Actions for deployment.");
       } catch (err) {
@@ -100,6 +102,6 @@ actions.deployment = async () => {
   } catch (err) {
     if (!status.isConnected) return;
     status.textContent = err.message;
-    if (!build.merged) status.insertAdjacentHTML("afterend", btn("handoff", "send", "Share feedback", "outline full"));
+    if (canShare()) status.insertAdjacentHTML("afterend", btn("handoff", "send", "Share feedback", "outline full"));
   }
 };

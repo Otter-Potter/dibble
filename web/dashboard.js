@@ -1,15 +1,21 @@
 "use strict";
 
 function pendingReviews(p) {
-  return p.builds.filter((b) => b.status === "pending");
+  return p.builds.filter((b) => !closed(b));
+}
+
+function queueCount(projects = catalog.projects) {
+  const total = projects.reduce((n, p) => n + pendingReviews(p).length, 0);
+  return total ? `<b class="count queue-count">${total}</b>` : "";
 }
 
 function projectCard(p) {
   const pending = pendingReviews(p);
   const next = pending[0] || p.builds[0];
   const href = next ? "?build=" + next.id + (pending.length ? "&next=1" : "") : "?project=" + p.slug;
-  const label = pending.length ? "Start reviewing" : next ? "Open review" : "Open project";
-  return `<article class="project-card">
+  const label = pending.length ? (next.undecided === 0 ? "Finish review" : "Start reviewing")
+    : next ? "Open review" : "Open project";
+  return `<article class="project-card${pending.length ? " actionable" : ""}">
     <a href="${href}" class="project-open">
       <div class="project-heading">${avatar(p)}
         <div><h2>${attr(p.name)}</h2><small>${attr(p.repo || p.slug)}</small></div>
@@ -34,12 +40,11 @@ function dashboard() {
   document.title = "Projects · Dibble";
   const projects = [...catalog.projects].sort((a, b) =>
     (pendingReviews(b)[0]?.id || 0) - (pendingReviews(a)[0]?.id || 0));
-  const count = projects.reduce((total, p) => total + pendingReviews(p).length, 0);
   $("#app").innerHTML = `<main class="dashboard">
     <nav><div class="dash-wrap row">${brand}
       <div class="row">
         ${themeButton(true)}
-        <button class="plain" data-do="inbox">${icon("inbox")}Review queue <b class="count">${count}</b></button>
+        <button class="plain" data-do="inbox">${icon("inbox")}Review queue${queueCount()}</button>
         ${catalog.cloud ? "" : btn("logout", "log-out", "", "outline", "Sign out")}
       </div></div></nav>
     <div class="dash-wrap dash-content">

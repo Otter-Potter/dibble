@@ -15,6 +15,12 @@ try {
   // Browser storage may be disabled. Keep the selection in memory.
 }
 const feedbackDrafts = new Map();
+const phoneScreen = matchMedia("(max-width: 780px)");
+function fitScreenshotHeight() {
+  $("#canvas")?.classList.toggle("full-height", !!image &&
+    (phoneScreen.matches || device(image.label) === "smartphone"));
+}
+phoneScreen.addEventListener("change", fitScreenshotHeight);
 function device(label) {
   return /mobile|phone/i.test(label)
     ? "smartphone"
@@ -25,10 +31,11 @@ function device(label) {
         : "image";
 }
 function drawCanvas() {
+  fitScreenshotHeight();
   const shots = feature.images.filter((i) => !i.prior);
   if (!image) {
     $("#canvas").innerHTML =
-      `<div class="empty">${icon("file-text", 32)}<h2>Review the details</h2><p>${feature.target ? "Open the test to try this feature, then leave feedback." : "Read the description and leave your feedback."}</p></div>`;
+      `<div class="empty">${icon("file-text", 32)}<h2>Review the details</h2><p>${closed() ? "This review is read only." : feature.target ? "Open the test to try this feature, then leave feedback." : "Read the description and leave your feedback."}</p></div>`;
     return;
   }
   oldImage = feature.images.find((i) => i.prior && i.label === image.label);
@@ -42,20 +49,12 @@ function drawCanvas() {
     <div class="viewTabs">${shots.map((i) => btn("image", device(i.label), i.label, "plain", "", `data-id="${i.id}" aria-pressed="${image.id === i.id}"`)).join("")}</div>
     ${oldImage ? `<div class="compare viewTabs">${btn("prior", null, "Before", "plain", "", `aria-pressed="${before}"`)}${btn("after", null, "After", "plain", "", `aria-pressed="${!before}"`)}</div>` : ""}
   </div><div class="stage"><div class="bar row">
-    <div class="tools row">${closed() ? badge("archive") : before ? "<span>Original screenshot</span>" : tools}</div>
+    <div class="tools row">${closed() ? "<span>Read only</span>" : before ? "<span>Original screenshot</span>" : tools}</div>
     <div class="zoom row">${btn("minus", "minus", "", "plain", "Zoom out")}${btn("fit", null, zoom === 1 ? "Fit" : Math.round(zoom * 100) + "%", "plain", "Fit to width")}${btn("plus", "plus", "", "plain", "Zoom in")}<span class="vline"></span>${btn("large", "maximize-2", "", "plain", "Enlarge preview")}</div>
   </div><div id="viewport"><div id="paper"><img src="/desk/images/${source.id}" alt="${attr(feature.title + " · " + source.label)}" width="${source.width}" height="${source.height}" draggable="false"><div id="marks"></div></div></div></div>`;
   updatePreviewButton();
   const paper = $("#paper");
-  function size() {
-    if (!paper.isConnected) return;
-    const width = Math.min(source.width, $("#viewport").clientWidth - (innerWidth < 640 ? 16 : 48));
-    paper.style.width = Math.max(1, width * zoom) + "px";
-  }
-  size();
-  if (window.paperWatcher) window.paperWatcher.disconnect();
-  window.paperWatcher = new ResizeObserver(size);
-  window.paperWatcher.observe($("#viewport"));
+  paper.style.width = `min(${source.width * zoom}px, ${100 * zoom}%)`;
   drawMarks();
   if (before || closed()) return;
   paper.classList.toggle("drawing", tool !== "pin");
@@ -170,11 +169,12 @@ function drawRail() {
       <textarea id="comment" maxlength="6000" aria-label="Feedback" required rows="3" placeholder="${mark ? "What needs changing here?" : "Add a comment…"}">${attr(feedbackDrafts.get(feature.id) || "")}</textarea>
       <div class="row"><small>${mark ? "Pinned to screenshot" : "Feature feedback"}</small><button class="send primary" title="Save comment" aria-label="Save comment">${icon("send", 16)}</button></div></form>`
     }
-    <div class="decision"><div class="row"><h3>Decision</h3>${badge(closed() ? build.status : feature.status)}</div>
+    <div class="decision"><div class="row"><h3>Decision</h3>${badge(feature.status)}</div>
     ${last?.message ? `<p>${attr(last.message)}</p>` : ""}
     ${
       closed()
-        ? btn("buildInfo", "history", "View history", "outline full")
+        ? `<div class="history-actions">${btn("buildInfo", "history", "View history", "outline")}
+            ${reopenReviewButton("plain")}</div>`
         : `<div class="choices">${btn("decide", "check", "Approve", "accept", "", "data-value=approved")}
     ${btn("decide", "message-square", "Request changes", "outline", "", "data-value=changes")}
     ${btn("decide", "x", "Reject", "plain danger", "", "data-value=rejected")}</div>`

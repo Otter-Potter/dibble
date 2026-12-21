@@ -57,6 +57,26 @@ def problem(status, detail):
     return JSONResponse({"detail": detail}, status_code=status)
 
 
+def pull_body(build, base, text):
+    # Keep user Markdown, mentions and remote images inert on GitHub.
+    safe = html.escape(text, quote=False).replace("@", "@\u200b")
+    return (f"## Dibble review · {build['revision']}\n\n"
+            f"[Open private review]({base}/review/?build={build['id']})\n\n<pre>{safe}</pre>")
+
+
+def migrate_exports(db, base):
+    # Legacy PR exports survive edits. Only a matching report counts as submitted.
+    pending = rows(db, """SELECT DISTINCT build FROM pr_exports
+                          WHERE build NOT IN (SELECT build FROM review_submissions)""")
+    for row in pending:
+        bid = row["build"]
+        build = build_info(db, bid)
+        body = pull_body(build, base, report(build, base))
+        exports = rows(db, "SELECT repo,snapshot FROM pr_exports WHERE build=?", bid)
+        matched = any(digest(r["repo"] + body) == r["snapshot"] for r in exports)
+        db.execute("INSERT OR IGNORE INTO review_submissions VALUES (?,?)", (bid, "pull" if matched else None))
+
+
 def create(directory=None, *, cloud=False, settings=None):
     config = os.environ if settings is None else settings
     base = config.get("REVIEW_URL", "").rstrip("/")
@@ -81,6 +101,8 @@ def create(directory=None, *, cloud=False, settings=None):
     path = directory / "desk.sqlite3"
     with closing(connect(path)) as db:
         db.executescript((ROOT / "schema.sql").read_text())
+        with db:
+            migrate_exports(db, base)
     mcp = server(path, base, cloud=cloud)
     agent_app = mcp.streamable_http_app()
     local_client = config.get("LOCAL_CLIENT", "the preconfigured review.py") if cloud else ""
@@ -206,10 +228,18 @@ def create(directory=None, *, cloud=False, settings=None):
 
     def mutable(db, feature):
         db.execute("BEGIN IMMEDIATE")
-        b = one(db, "SELECT b.* FROM features f JOIN builds b ON b.id=f.build WHERE f.id=?", feature)
-        if b["released"] or b["archived"]:
-            raise HTTPException(409, "This review is closed. Submit a new revision.")
+        b = one(db, "SELECT b.* FROM features f JOIN reviewer_builds b ON b.id=f.build WHERE f.id=?", feature)
+        if locked(b):
+            raise HTTPException(409, "This review is read only. Refresh to view its history.")
         return b
+
+    def review_state(db, bid):
+        b = one(db, "SELECT revision,released,archived,submitted,merged FROM reviewer_builds WHERE id=?", bid)
+        b["merged"] = bool(b["merged"])
+        return b
+
+    def locked(b):
+        return b["released"] or b["archived"] or b["merged"] or b["submitted"]
 
     @app.get("/health")
     def health():
@@ -377,7 +407,7 @@ def create(directory=None, *, cloud=False, settings=None):
             scope,
         )
         for p in projects:
-            p["builds"] = summaries(db, p["slug"])
+            p["builds"] = summaries(db, p["slug"], reviewer=scope == "owner:")
             if scope == "owner:" and not cloud:
                 setting = db.execute("SELECT workflow FROM deployment_settings WHERE project=? AND repo=?",
                                      (p["slug"], p["repo"])).fetchone()
@@ -420,9 +450,10 @@ def create(directory=None, *, cloud=False, settings=None):
     def get_build(
         bid: int, db=Depends(database, scope="function"), scope=Depends(auth, scope="function")
     ):
+        db.execute("BEGIN")
         b = build_for(db, scope, bid)
-        if scope == "owner:" and not cloud:
-            b["merged"] = bool(db.execute("SELECT 1 FROM deployment_merges WHERE build=?", (bid,)).fetchone())
+        if scope == "owner:":
+            b.update(review_state(db, bid))
         return {**b, "report": report(b, base)}
 
     @app.get("/desk/images/{iid}")
@@ -508,7 +539,23 @@ def create(directory=None, *, cloud=False, settings=None):
         db.execute("UPDATE builds SET released=? WHERE id=?", (now(), bid))
         return {"status": "released"}
 
-    def share_options(db, bid):
+    @app.post("/desk/builds/{bid}/reopen", dependencies=[Depends(owner, scope="function")])
+    def reopen(bid: int, item: Release, db=Depends(database, scope="function")):
+        db.execute("BEGIN IMMEDIATE")
+        b = review_state(db, bid)
+        if (b["revision"] != item.revision or not b["submitted"] or
+                b["released"] or b["archived"] or b["merged"]):
+            raise HTTPException(409, "This review cannot be reopened.")
+        db.execute("DELETE FROM agent_shares WHERE build=?", (bid,))
+        db.execute("UPDATE review_submissions SET via=NULL WHERE build=?", (bid,))
+        return {"submitted": None}
+
+    def record_submission(db, bid, via):
+        db.execute("INSERT OR REPLACE INTO review_submissions(build,via) VALUES (?,?)", (bid, via))
+
+    def share_options(db, bid, state):
+        if locked(state) and not state["submitted"]:
+            raise HTTPException(409, "This review is already closed.")
         b = build_info(db, bid)
         if b["archived"] or not b["features"] or any(
             f["status"] not in ("approved", "changes", "rejected") for f in b["features"]
@@ -520,27 +567,34 @@ def create(directory=None, *, cloud=False, settings=None):
         agents = [
             {**{key: c[key] for key in ("id", "label", "callback", "created")}, **receipts.get(c["id"], {})}
             for c in connections(db, b["project"])
+            if not locked(state) or c["id"] in receipts
         ]
-        return {"agents": agents, "snapshot": digest(json.dumps(b, sort_keys=True)),
+        return {"agents": agents, "submitted": state["submitted"], "snapshot": digest(json.dumps(b, sort_keys=True)),
                 "version": b["version"], "revision": b["revision"], "status": b["status"],
                 "features": [{"title": f["title"], "status": f["status"]} for f in b["features"]]}
 
     @app.get("/desk/builds/{bid}/share", dependencies=[Depends(owner, scope="function")])
     def share_preview(bid: int, db=Depends(database, scope="function")):
         db.execute("BEGIN")
-        return share_options(db, bid)
+        return share_options(db, bid, review_state(db, bid))
 
     @app.post("/desk/builds/{bid}/share/{cid}/{snapshot}", dependencies=[Depends(owner, scope="function")])
     def share_agent(bid: int, cid: int, snapshot: str, db=Depends(database, scope="function")):
         db.execute("BEGIN IMMEDIATE")
-        current = share_options(db, bid)
+        state = review_state(db, bid)
+        current = share_options(db, bid, state)
         if snapshot != current["snapshot"]:
             raise HTTPException(409, "Feedback changed. Reopen Share review to check the latest version.")
+        if any(c["id"] == cid and c.get("shared_at") for c in current["agents"]):
+            return current
+        if locked(state):
+            raise HTTPException(409, "This review is already closed.")
         if not any(c["id"] == cid for c in current["agents"]):
             raise HTTPException(403, "This agent no longer has access to the project.")
-        db.execute("INSERT OR IGNORE INTO agent_shares(connection,build,shared_at) VALUES (?,?,?)",
+        db.execute("INSERT INTO agent_shares(connection,build,shared_at) VALUES (?,?,?)",
                    (cid, bid, now()))
-        return share_options(db, bid)
+        record_submission(db, bid, "agent")
+        return share_options(db, bid, review_state(db, bid))
 
     def review_snapshot(db, bid):
         b = build_info(db, bid)
@@ -552,10 +606,7 @@ def create(directory=None, *, cloud=False, settings=None):
         ):
             raise HTTPException(409, "Record a decision for every feature before submitting.")
         text = report(b, base)
-        # Keep user Markdown, mentions and remote images inert on GitHub.
-        safe = html.escape(text, quote=False).replace("@", "@\u200b")
-        body = (f"## Dibble review · {b['revision']}\n\n"
-                f"[Open private review]({base}/review/?build={bid})\n\n<pre>{safe}</pre>")
+        body = pull_body(b, base, text)
         if len(body) > 64000:
             raise HTTPException(422, "This review is too long for a single PR comment.")
         return repo, b["revision"], text, body, digest(repo + body)
@@ -597,8 +648,13 @@ def create(directory=None, *, cloud=False, settings=None):
         prior = db.execute("SELECT snapshot,comment FROM pr_exports WHERE build=? AND repo=? AND number=?",
                            (bid, repo, number)).fetchone()
         link = f"https://github.com/{repo}/pull/{number}#issuecomment-"
+        state = review_state(db, bid)
         if prior and prior["snapshot"] == current:
+            if not locked(state):
+                record_submission(db, bid, "pull")
             return {"url": link + str(prior["comment"])}
+        if locked(state):
+            raise HTTPException(409, "This review is already closed.")
         try:
             with pr_client() as client:
                 url = private_repo(client, repo)
@@ -611,6 +667,7 @@ def create(directory=None, *, cloud=False, settings=None):
             raise HTTPException(502, "Could not confirm submission. Check the PR before retrying.") from None
         db.execute("INSERT OR REPLACE INTO pr_exports VALUES (?,?,?,?,?)",
                    (bid, repo, number, current, comment))
+        record_submission(db, bid, "pull")
         return {"url": link + str(comment)}
 
     @app.post("/desk/builds/{bid}/github", dependencies=[Depends(owner, scope="function")])

@@ -173,17 +173,36 @@ actions.decide = (el) => {
     "replace",
   );
 };
+function reopenReviewButton(classes) {
+  if (!build.submitted || build.merged || build.archived || build.released) return "";
+  return btn("reopen", "rotate-ccw", "Reopen review", classes);
+}
 actions.buildInfo = () => {
   show(
     "Review history",
     `<h3>${attr(build.title)}</h3><p>${attr(project.name)} · ${attr(build.version)}</p>
     <code>${build.revision}</code><p>${badge(build.status)}</p>
+    ${build.submitted === "agent" ? btn("receipt", "check", "View sharing receipt", "outline full") : ""}
     ${build.features.map((f) => `<div class="history"><h3>${attr(f.title)}</h3>${f.decisions.map((d) => `<div class="row">${badge(d.status)} <small>${dateLabel(d.created)}</small></div><p>${attr(d.message)}</p>`).join("") || "<p>No decisions recorded.</p>"}</div>`).join("")}
     <div class="row foot">${!closed() && feature.status !== "pending" ? btn("decide", "rotate-ccw", "Reopen feature", "outline", "", "data-value=pending") : ""}
+    ${reopenReviewButton("outline")}
     ${build.status === "approved" ? btn("released", "rocket", "Record release", "primary") : ""}</div>`,
     "beside",
   );
 };
+actions.reopen = () =>
+  form(
+    "Reopen review",
+    `<p>Return ${attr(build.version)} to the review queue? Your decisions and comments will stay in place.
+    ${build.submitted === "agent" ? "This clears the sharing receipt. Share again when your changes are ready." : "Any existing pull request comment will stay on GitHub."}</p>`,
+    "Reopen review",
+    async () => {
+      await api("builds/" + build.id + "/reopen", { revision: build.revision });
+      location.reload();
+    },
+    "primary",
+    "replace",
+  );
 actions.released = () =>
   form(
     "Record release",
@@ -194,10 +213,11 @@ actions.released = () =>
       location.reload();
     },
   );
-actions.handoff = async () => {
-  if (!canShare()) return;
+actions.handoff = () => canShare() && openSharing();
+actions.receipt = () => openSharing();
+async function openSharing() {
   const path = "builds/" + build.id + "/share";
-  show("Share review", '<p role="status">Checking connected agents…</p>', "replace");
+  show(build.submitted ? "Sharing receipt" : "Share review", '<p role="status">Checking connected agents…</p>', "replace");
   const status = $("#panel [role=status]");
   try {
     const review = await api(path);
@@ -205,7 +225,7 @@ actions.handoff = async () => {
   } catch (err) {
     if (status.isConnected) status.textContent = err.message;
   }
-};
+}
 
 function renderShare(review, path) {
   const recipients = review.agents.map(agent => {
@@ -219,18 +239,20 @@ function renderShare(review, path) {
         btn("shareAgent", "send", "Share with " + agent.label, "accept full", "", 'data-id="' + agent.id + '"')}
     </div>`;
   }).join("");
-  show("Share review", `
+  show(review.submitted ? "Sharing receipt" : "Share review", `
     <div class="share-summary">
       <strong>${attr(review.version)}</strong> · <code>${attr(review.revision.slice(0, 8))}</code>
       ${review.features.map(f => `<div class="row"><span>${attr(f.title)}</span>${badge(f.status)}</div>`).join("")}
     </div>
     ${recipients ? `${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
+      review.submitted ? "<p>This review was submitted. Its receipt is no longer available.</p>" :
       `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
     <div class="error" role="alert"></div>`, "replace");
   actions.shareAgent = async (button) => {
     button.disabled = true;
     try {
       const result = await api(path + "/" + button.dataset.id + "/" + review.snapshot, {});
+      finishReview({submitted: result.submitted});
       if (button.isConnected) renderShare(result, path);
     } catch (err) {
       if (button.isConnected) {
