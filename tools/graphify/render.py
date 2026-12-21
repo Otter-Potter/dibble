@@ -12,7 +12,9 @@ def render(revision, version):
     data = json.loads(Path("graph.json").read_bytes())
     if data["graph"]["graphify_version"] != version:
         raise SystemExit("Graphify version changed. Rerun refresh.py --setup.")
-    graph = nx.node_link_graph(data, edges="links")
+    # Graphify clusters undirected links but records caller → callee in source/target.
+    # NetworkX may reverse these when iterating an undirected graph for the viewer.
+    graph = nx.node_link_graph({**data, "directed": True}, edges="links")
     communities = defaultdict(list)
     labels = {}
     for node, info in graph.nodes(data=True):
