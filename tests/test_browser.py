@@ -302,6 +302,12 @@ class Browser(unittest.TestCase):
             trigger.click()
             menu.get_by_text("Second Project").click()
             page.wait_for_url("**/?project=second")
+            if width == 1440:
+                page.get_by_role("button", name="Dark mode").click()
+            button = page.locator(".signin").get_by_role("button", name="New review")
+            text = button.evaluate("el => getComputedStyle(el).color")
+            self.assertEqual(text, "rgb(55, 25, 22)")
+            self.assertEqual(button.locator("svg").evaluate("el => getComputedStyle(el).stroke"), text)
             page.close()
         self.assertFalse(self.errors)
 

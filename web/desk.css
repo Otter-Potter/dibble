@@ -1095,6 +1095,9 @@ body.sign {
 .signin svg {
   color: var(--accent);
 }
+.signin .primary svg {
+  color: inherit;
+}
 .signin .btn {
   width: 100%;
   min-height: 46px;
