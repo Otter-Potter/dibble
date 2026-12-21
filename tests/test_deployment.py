@@ -1,3 +1,4 @@
+import sqlite3
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from test_reviews import PUBLISHER, PROJ
 
 SETTINGS = "/desk/projects/north/deployment"
 PATH = "/desk/builds/1/deployment"
+MERGED_REVIEWS = "/desk/projects/north/merged-reviews"
 SHA = "c" * 40
 MERGED = "e" * 40
 WORKFLOW = b"on: [pull_request, push]\njobs:\n  deploy:\n    needs: test\n"
@@ -22,7 +24,8 @@ class Deployment(unittest.TestCase):
 
     def setUp(self):
         fixtures.Desk.setUp(self)
-        self.api = self.enterContext(patch("deployment.github")).return_value.__enter__.return_value
+        self.github = self.enterContext(patch("deployment.github"))
+        self.api = self.github.return_value.__enter__.return_value
         self.repo = {"full_name": PROJ["repo"], "allow_merge_commit": True}
         self.pr = dict(state="open", draft=False, number=8, title="Change", node_id="pr",
                        head=dict(sha=SHA, repo=self.repo), base=dict(ref="main", repo=self.repo, sha="a"*40),
@@ -155,6 +158,58 @@ class Deployment(unittest.TestCase):
         self.client.put(SETTINGS, json={"enabled": False}).raise_for_status()
         self.post(PATH, body, 409)
         self.api.put.assert_not_called()
+
+    def merged_reviews(self, *pulls):
+        pr = dict(number=8, mergedAt="2099-01-01T00:00:00Z", baseRefName="main",
+                  headRepository={"nameWithOwner": PROJ["repo"]}, headRefOid=SHA,
+                  commits={"nodes": [{"commit": {"oid": SHA}}]})
+        nodes = [{**pr, **changes} for changes in pulls] or [pr]
+        repo = dict(nameWithOwner=PROJ["repo"], pullRequests={"nodes": nodes})
+        self.api.post.return_value = response({"data": {"repository": repo}})
+        return self.client.get(MERGED_REVIEWS).raise_for_status().json()["reviews"]
+
+    def test_merged_reviews_are_read_only_and_owner_only(self):
+        self.assertEqual(self.client.get(MERGED_REVIEWS).status_code, 409)
+        self.enable()
+        headers = {"Authorization": "Bearer " + PUBLISHER}
+        self.assertEqual(self.client.get(MERGED_REVIEWS, headers=headers).status_code, 403)
+        self.api.post.assert_not_called()
+        self.assertEqual(self.merged_reviews(), [{"id": 1, "number": 8}])
+        self.assertTrue(self.github.call_args.kwargs["read_only"])
+        self.api.post.assert_called_once()
+        self.assertEqual(self.api.post.call_args.args, ("/graphql",))
+        self.assertNotIn("mutation", self.api.post.call_args.kwargs["json"]["query"])
+        self.api.put.assert_not_called()
+        build = self.client.get("/desk/builds/1").json()
+        self.assertFalse(build["merged"])
+        self.assertIsNone(build["submitted"])
+        self.post("/desk/features/1/decision", dict(status="pending", revision=SHA))
+        self.assertEqual(self.merged_reviews(), [])
+
+    def test_explicit_reopen_is_never_hidden_by_a_past_merge(self):
+        self.enable()
+        with sqlite3.connect(self.app.state.database) as db:
+            db.execute("INSERT INTO review_submissions VALUES (1, 'agent')")
+        self.post("/desk/builds/1/reopen", dict(revision=SHA))
+        self.assertEqual(self.merged_reviews(), [])
+        self.api.post.assert_not_called()
+
+    def test_merged_reviews_require_matching_pr_after_review(self):
+        self.enable()
+        self.assertEqual(self.merged_reviews(
+            dict(headRefOid=MERGED), dict(headRepository={"nameWithOwner": "fork/north"}),
+            dict(baseRefName="staging"), dict(mergedAt=None), dict(mergedAt="2001-01-01T00:00:00Z")
+        ), [])
+
+    def test_merged_reviews_include_earlier_revision_of_reviewed_head(self):
+        self.enable()
+        head = "f" * 40
+        self.post("/desk/builds", fixtures.payload(revision=head))
+        for fid in (3, 4):
+            self.post(f"/desk/features/{fid}/decision", dict(status="approved", revision=head))
+        commits = {"nodes": [{"commit": {"oid": sha}} for sha in (SHA, head)]}
+        self.assertCountEqual(self.merged_reviews(dict(headRefOid=head, commits=commits)),
+                              [{"id": 1, "number": 8}, {"id": 2, "number": 8}])
 
     def test_review_guards(self):
         self.client.put(SETTINGS, json={"enabled": True}).raise_for_status()

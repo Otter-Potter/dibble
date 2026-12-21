@@ -227,7 +227,22 @@ async function openSharing() {
   }
 }
 
-function renderShare(review, path) {
+function feedbackPrompt({id, version, title, notes}, repo) {
+  // Only copy numeric references. Build text can come from an untrusted submitter.
+  const numbers = new Set();
+  for (const text of [version, title]) {
+    for (const match of (text || "").matchAll(/\b(?:PR|pull request)(?:\s*#\s*|\s+)([1-9]\d{0,14})\b/gi))
+      numbers.add(match[1]);
+  }
+  const links = /(?:^|[\s(<])https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/([1-9]\d{0,14})\b/gi;
+  for (const [, ownerRepo, number] of (notes || "").matchAll(links)) {
+    if (ownerRepo.toLowerCase() === repo?.toLowerCase()) numbers.add(number);
+  }
+  if (numbers.size === 1) return `PR #${[...numbers][0]} feedback shared in Dibble.`;
+  return Number.isSafeInteger(id) ? `Feedback shared in Dibble for review #${id}.` : "Feedback shared in Dibble.";
+}
+
+function renderShare(review, path, prompt = "") {
   const recipients = review.agents.map(agent => {
     const time = agent.fetched_at || agent.shared_at;
     const receipt = time ? (agent.fetched_at ? "Retrieved" : "Shared") + " · " +
@@ -244,16 +259,33 @@ function renderShare(review, path) {
       <strong>${attr(review.version)}</strong> · <code>${attr(review.revision.slice(0, 8))}</code>
       ${review.features.map(f => `<div class="row"><span>${attr(f.title)}</span>${badge(f.status)}</div>`).join("")}
     </div>
-    ${recipients ? `${recipients}${review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
+    ${recipients ? `${recipients}${!prompt && review.agents.some(a => a.shared_at && !a.fetched_at) ? "<p>Ask your agent to check the review.</p>" : ""}` :
       review.submitted ? "<p>This review was submitted. Its receipt is no longer available.</p>" :
       `<p>No agent is connected to this project yet.</p>${btn("connect", "terminal", "Connect an agent", "primary full")}`}
+    ${prompt ? '<div id="agent-prompt" role="status">Copying prompt…</div>' : ""}
     <div class="error" role="alert"></div>`, "replace");
+  if (prompt) {
+    const box = $("#agent-prompt");
+    actions.copyPrompt = async (button) => {
+      if (button) button.disabled = true;
+      try {
+        await navigator.clipboard.writeText(prompt);
+        box.innerHTML = `<strong>${icon("check")} Prompt in clipboard</strong>
+          <p>Paste it into your agent’s chat.</p>`;
+      } catch {
+        box.innerHTML = `<p>${attr(prompt)}</p>${btn("copyPrompt", "copy", "Copy prompt", "outline full")}
+          ${button ? "<p>Select the prompt above and copy it manually.</p>" : ""}`;
+      }
+    };
+    actions.copyPrompt();
+  }
   actions.shareAgent = async (button) => {
     button.disabled = true;
     try {
       const result = await api(path + "/" + button.dataset.id + "/" + review.snapshot, {});
       finishReview({submitted: result.submitted});
-      if (button.isConnected) renderShare(result, path);
+      if (button.isConnected) renderShare(result, path,
+        result.submitted === "agent" ? feedbackPrompt(build, project.repo) : "");
     } catch (err) {
       if (button.isConnected) {
         $("#panel [role=alert]").textContent = err.message;

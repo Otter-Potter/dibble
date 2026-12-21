@@ -78,8 +78,9 @@ function notify(msg) {
   $("#notice").classList.add("show");
   timer = setTimeout(() => $("#notice").classList.remove("show"), 4600);
 }
-async function api(path, body, method) {
+async function api(path, body, method, signal) {
   const res = await fetch("/desk/" + path, {
+    signal,
     method: method || (body ? "POST" : "GET"),
     headers: { "X-Review": "1", "Content-Type": "application/json" },
     body: body ? JSON.stringify(body) : undefined,
@@ -112,8 +113,22 @@ actions.theme = (button) => {
   button.outerHTML = themeButton(!!button.closest(".dashboard"));
   $('[data-do="theme"]').focus();
 };
+function holdSidebarClosed(trigger) {
+  const side = trigger.closest("#side.compact:hover");
+  if (side && !touch.matches) {
+    side.classList.add("folded");
+    trigger.addEventListener("pointerleave", () => side.classList.remove("folded"), {once: true});
+  }
+}
+// Keep the folded toggle under the pointer when approached directly.
+document.addEventListener("pointerover", (event) => {
+  const row = event.target.closest("#side.compact .logoRow");
+  if (row && !row.parentElement.contains(event.relatedTarget)) holdSidebarClosed(row);
+});
 function show(title, html, placement = "sidebar") {
   const trigger = document.activeElement;
+  // Uncover the new panel as soon as a pointer selects a sidebar action.
+  holdSidebarClosed(trigger);
   if (!panel.contains(trigger)) {
     panelTrigger?.removeAttribute("aria-expanded");
     panelTrigger = trigger.closest("button");
@@ -202,6 +217,7 @@ function sidebarToggle() {
 actions.toggleSidebar = (button) => {
   compactSidebar = !compactSidebar;
   $("#side").classList.toggle("compact", compactSidebar);
+  $("#side").classList.remove("folded");
   button.outerHTML = sidebarToggle();
   $(".sidebar-toggle").focus({ preventScroll: true });
   try {
@@ -211,36 +227,87 @@ actions.toggleSidebar = (button) => {
   }
 };
 const queueProjects = () => project ? [project] : catalog.projects;
-function buildChoice(b, detail) {
-  return `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}>
-    <span>${attr(b.title)}<small>${attr(b.version)} · ${attr(detail)}</small></span>${badge(b.status)}</a>`;
+function buildChoice(b, detail, next = false) {
+  return `<a class="choice" href="?build=${b.id}${next ? "&next=1" : ""}" ${b.id === build?.id ? 'aria-current="page"' : ""}>
+    <span>${attr(b.title)}<small>${attr(b.version)} · ${attr(detail)}</small></span>${badge(next && b.undecided ? "pending" : b.status)}</a>`;
 }
-actions.inbox = () => {
+function refreshQueue() {
+  for (const button of $$("#side .all-projects, [data-do=inbox]")) {
+    $(".queue-count", button)?.remove();
+    const projects = button.dataset.do === "inbox" ? queueProjects() : catalog.projects;
+    button.insertAdjacentHTML("beforeend", queueCount(projects));
+  }
+  renderProjectCards();
+}
+
+// A review can predate submission tracking. Never infer delivery from a decision.
+async function checkMergedReviews(data) {
+  if (!data.deployConfigured) return;
+  await Promise.all(data.projects.map(async (p) => {
+    if (!p.deployWorkflow || !pendingReviews(p).some(b => !b.undecided && b.revision.length === 40)) return;
+    try {
+      const {reviews} = await api("projects/" + p.slug + "/merged-reviews", null, "GET", AbortSignal.timeout(4000));
+      for (const {id, number} of reviews) {
+        const item = p.builds.find(b => b.id === id);
+        if (item && !item.undecided && !closed(item)) item.mergedPR = number;
+      }
+    } catch {
+      // Keep unconfirmed entries visible when GitHub is unavailable.
+    }
+  }));
+}
+
+function checkHistory(data) {
+  checkMergedReviews(data).then(() => {
+    if (data === catalog && data.projects.some(p => p.builds.some(b => b.mergedPR))) refreshQueue();
+  });
+}
+
+// Pick up decisions from other tabs without replacing the review or its drafts.
+async function reviewList(title, contents) {
+  show(title, '<p role="status">Loading reviews…</p>');
+  const loading = $("#panel [role=status]");
+  try {
+    const data = await api("projects");
+    await checkMergedReviews(data);
+    if (!loading.isConnected) return;
+    catalog = data;
+    if (project) project = catalog.projects.find(p => p.slug === project.slug);
+    refreshQueue();
+    loading.outerHTML = contents();
+  } catch (err) {
+    loading.textContent = err.message;
+  }
+}
+actions.inbox = () => reviewList("Review queue", () => {
   const sections = queueProjects().map((p) => {
     const items = pendingReviews(p);
     if (!items.length) return "";
     const links = items.map((b) => {
-      const notes = b.open + (b.open === 1 ? " open comment" : " open comments");
-      return buildChoice(b, b.undecided === 0 ? "Finish review" : notes);
+      if (!b.undecided) return buildChoice(b, readyLabel(p, b));
+      const left = b.undecided + (b.undecided === 1 ? " feature left" : " features left");
+      const notes = b.open ? " · " + b.open + (b.open === 1 ? " open comment" : " open comments") : "";
+      return buildChoice(b, left + notes, true);
     });
     return `<h3 class="section-title">${avatar(p)}${attr(p.name)}</h3>${links.join("")}`;
   });
-  show("Review queue", sections.join("") || "<p>No reviews waiting.</p>");
-};
-actions.history = () => {
+  return sections.join("") || "<p>No reviews waiting.</p>";
+});
+actions.history = () => reviewList("Build history", () => {
   const links = project.builds.map((b) => {
-    const state = b.merged ? " · Merged" : b.submitted ? " · Shared" : "";
+    const state = b.merged ? " · Merged" : b.submitted ? " · Shared"
+      : b.mergedPR ? " · PR #" + b.mergedPR + " merged" : "";
     return buildChoice(b, dateLabel(b.created) + " · " + b.revision.slice(0, 8) + state);
   });
-  show("Build history", links.join("") || "<p>No reviews yet.</p>");
-};
+  return links.join("") || "<p>No reviews yet.</p>";
+});
 const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
 const canShare = () => !closed() && !!build?.features.length && build.features.every(decided);
 function sidebar() {
   const progress = build?.features.filter(decided).length;
   return `<aside id="side" class="${compactSidebar ? "compact" : ""}"><div class="logoRow">${brand}${sidebarToggle()}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">
-    <a class="plain left btn" href="/review/">${icon("layers")}All projects${queueCount()}</a>
+    <a class="plain left btn all-projects" href="/review/">${icon("layers")}All projects${queueCount()}</a>
     ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu" title="${attr(project.name)}">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
     <button class="plain left" data-do="inbox">${icon("inbox")}Review queue${queueCount(queueProjects())}</button>
     ${project ? btn("history", "history", "Build history", "plain left") + btn("newBuild", "plus", "New review", "plain left") : ""}
@@ -349,6 +416,7 @@ async function sync() {
   feature = build.features.find((f) => f.id === feature.id);
   if (image) image = feature.images.find((i) => i.id === image.id);
   refreshReview(wasClosed !== closed());
+  checkHistory(catalog);
 }
 // Use the confirmed handoff immediately, even if the reviewer closed the panel
 // while the request was in flight. Keep the receipt or deployment panel open.
@@ -370,6 +438,7 @@ function refreshReview(redraw) {
 async function loadReview() {
   catalog = await api("projects");
   if (query.has("agents") && !catalog.cloud) return agentSettings();
+  checkHistory(catalog);
   if (!query.has("project") && !query.has("build") && !query.has("setup")) return dashboard();
   const bid = +query.get("build");
   project =
