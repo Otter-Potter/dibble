@@ -691,7 +691,7 @@ class Browser(unittest.TestCase):
                 bottom = paper.evaluate("el => el.getBoundingClientRect().bottom")
                 limit = p.locator(".mobileDock").bounding_box()["y"] if width == 390 else 844
                 self.assertLessEqual(bottom, limit)
-                self.assertGreater(p.locator(".bar").bounding_box()["y"], 0)
+                self.assertEqual(p.locator(".bar").bounding_box()["y"], p.locator("#work").bounding_box()["y"])
                 p.get_by_role("button", name="Zoom in").click()
                 self.assertGreater(paper.bounding_box()["height"], height)
                 self.assertTrue(viewport.evaluate("v => v.scrollHeight === v.clientHeight"))
