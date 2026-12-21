@@ -11,9 +11,9 @@ function reviewAction(ready) {
     return btn("receipt", "check", "Shared", "outline share", "View sharing receipt");
   if (closed())
     return btn("buildInfo", "history", "History", "outline share", "Review history");
+  if (!ready) return "";
   const label = enabled ? "Share feedback" : "Share review";
-  return btn("handoff", "send", label, ready ? "accept share" : "outline share",
-    label, ready ? "" : 'disabled aria-description="Record a decision for every feature to share this review."');
+  return btn("handoff", "send", label, "accept share", label);
 }
 
 function publishingOptions(choices, current) {

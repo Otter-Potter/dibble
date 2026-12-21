@@ -64,7 +64,11 @@ Select a project card to open its newest outstanding review, starting with the f
 
 **All projects** shows the total number of outstanding reviews and takes you back to the dashboard. The dashboard queue covers all projects. Inside a project, **Review queue** counts only that project's reviews. Empty queues have no badge. A review stays in the queue until you share it with an agent, submit it to a private PR, merge it in Dibble or record a release. Archived builds stay out of the queue.
 
-On desktop, **Collapse sidebar** gives screenshots more room and keeps icons, short labels and counts visible. Use **Expand sidebar** to switch back. Your browser remembers the setting.
+The dashed circle marks a feature that still needs a decision. Selecting a queue entry jumps to the first of those features. Approving, requesting changes and rejecting each count as a decision. After the last decision, choose **Share review** or **Share feedback**. For a fully approved review with deployment enabled, choose **Approve & deploy**. Opening a panel, cancelling or getting an error keeps the review in the queue. A confirmed share or merge removes it from both counts automatically.
+
+For projects with **Approve & deploy** enabled, Dibble also checks GitHub for completed reviews that predate tracking or were merged elsewhere. The read-only check looks at the 30 most recently updated PRs merged into `main` from the same repository. It matches the reviewed head and the last 100 commits on that PR by full SHA. Only revisions decided by the merge time qualify. Matches appear in history without creating a sharing receipt or recording a release. Unconfirmed reviews stay in the queue.
+
+On desktop, **Collapse sidebar** keeps just the icons and counts visible. Hover over the sidebar or tab into it to read the labels without moving the screenshot. Use **Expand sidebar** to keep the labels visible. Your browser remembers the setting.
 
 **Build history** includes unfinished reviews, which remain editable. Submitted reviews are read-only. To correct one before merge or release, choose **Reopen review** below **View history** and confirm. This restores it to the queue with decisions and comments intact, clears its agent receipt, and leaves any previously posted PR comment in place. Share again when ready. Merged, released and archived reviews stay locked.
 
@@ -165,7 +169,9 @@ A new project can then start with “Add this project to my review system”. Gl
 
 After every feature has a decision, open **Share review** and choose **Share with** beside the intended connection. Only active connections with access to this project appear. Sharing works for public and private repositories. It never posts to GitHub or changes access rights. Other authorised agents retain their existing read access.
 
-Ask the agent to check reviews. MCP clients can find the selected review via `shared_at` in `list_reviews` and retrieve the exact revision with `get_feedback`. Choose **Shared** or **View sharing receipt** in review history to see when the agent fetched it. This receipt does not imply the agent has acted on the feedback. Sharing cannot start a chat.
+After a successful share, **Prompt in clipboard** means you can paste a short message such as `PR #13 feedback shared in Dibble.` into your agent’s chat. If Dibble cannot identify one PR, it uses the review number. If automatic copying is blocked, use **Copy prompt** or select the text manually.
+
+MCP clients can find the selected review via `shared_at` in `list_reviews` and retrieve the exact revision with `get_feedback`. Choose **Shared** or **View sharing receipt** in review history to see when the agent fetched it. This receipt does not imply the agent has acted on the feedback. Sharing cannot start a chat.
 
 Existing private GitHub export API endpoints remain available to configured installations, separately from this workflow.
 

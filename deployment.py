@@ -3,6 +3,7 @@ import json
 import re
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from fnmatch import fnmatchcase
 
 import httpx
@@ -34,7 +35,7 @@ def require(condition, message):
 
 
 @contextmanager
-def github(config, repo, *, setup=False):
+def github(config, repo, *, setup=False, read_only=False):
     """Use a short-lived installation token restricted to this one repository."""
     require(configured(config), "Configure the deployment GitHub App first.")
     require(bool(repo) and repo.split("/")[-1] not in (".", ".."), "Link a GitHub repository first.")
@@ -53,11 +54,12 @@ def github(config, repo, *, setup=False):
             if installation.status_code == 404:
                 raise HTTPException(502, f"Dibble needs permission to see {repo}. Allow access on GitHub, then try again.")
             installation = installation.raise_for_status().json()
+            permissions = {"contents": "read", "pull_requests": "read"} if read_only else {
+                "contents": "write", "pull_requests": "write", "actions": "read",
+                "checks": "read", "statuses": "read"}
             token = client.post(
                 f"/app/installations/{int(installation['id'])}/access_tokens",
-                json={"repositories": [repo.split("/")[1]], "permissions": {
-                    "contents": "write", "pull_requests": "write", "actions": "read",
-                    "checks": "read", "statuses": "read"}},
+                json={"repositories": [repo.split("/")[1]], "permissions": permissions},
             ).raise_for_status().json()["token"]
             client.headers["Authorization"] = "Bearer " + token
             yield client
@@ -308,9 +310,76 @@ def progress(client, record):
     return {"state": state, "run": rid}
 
 
+def recent_merges(client, repo):
+    # Query only repository metadata. Review text and even candidate SHAs stay local.
+    owner, name = repo.split("/")
+    result = client.post("/graphql", json={
+        "query": """query($owner:String!, $name:String!) {
+          repository(owner:$owner, name:$name) {
+            nameWithOwner
+            pullRequests(first:30, states:[MERGED], baseRefName:"main",
+                         orderBy:{field:UPDATED_AT,direction:DESC}) {
+              nodes { number mergedAt baseRefName headRefOid headRepository { nameWithOwner }
+                      commits(last:100) { nodes { commit { oid } } } }
+            }
+          }
+        }""",
+        "variables": {"owner": owner, "name": name},
+    }).raise_for_status().json()
+    repository = (result.get("data") or {}).get("repository")
+    require(not result.get("errors") and repository and repository["nameWithOwner"].lower() == repo.lower(),
+            "GitHub could not verify this repository.")
+    return [pr for pr in repository["pullRequests"]["nodes"]
+            if pr["mergedAt"] and pr["baseRefName"] == "main" and
+            (pr.get("headRepository") or {}).get("nameWithOwner", "").lower() == repo.lower()]
+
+
+def completed_revisions(db, slug):
+    # Never hide an unfinished review or one deliberately reopened after sharing.
+    return {row["revision"]: row for row in db.execute("""
+        SELECT b.id,b.revision,MAX(d.created) decided,
+            NOT b.archived AND NOT b.merged AND b.released IS NULL AND NOT EXISTS
+              (SELECT 1 FROM review_submissions WHERE build=b.id) AS outstanding
+        FROM reviewer_builds b JOIN features f ON f.build=b.id
+        LEFT JOIN decisions d ON d.id=(SELECT MAX(id) FROM decisions WHERE feature=f.id)
+        WHERE b.project=? AND length(b.revision)=40
+        GROUP BY b.id HAVING MIN(COALESCE(d.status != 'pending',0))=1""", (slug,))}
+
+
 def register(app, config, owner, database):
     auth = [Depends(owner, scope="function")]
     session = Depends(database, scope="function")
+    merge_cache = {}
+
+    @app.get("/desk/projects/{slug}/merged-reviews", dependencies=auth)
+    def merged_reviews(slug: str, db=session):
+        setting = db.execute("""SELECT d.repo FROM deployment_settings d JOIN projects p
+            ON p.slug=d.project AND p.repo=d.repo WHERE p.slug=?""", (slug,)).fetchone()
+        require(setting, "Enable deployment for this project first.")
+        completed = completed_revisions(db, slug)
+        candidates = {sha: row for sha, row in completed.items() if row["outstanding"]}
+        if not candidates:
+            return {"reviews": []}
+        repo = setting["repo"]
+        expiry, pulls = merge_cache.get(repo, (0, []))
+        if time.monotonic() >= expiry:
+            with github(config, repo, read_only=True) as client:
+                pulls = recent_merges(client, repo)
+            merge_cache[repo] = (time.monotonic() + 300, pulls)
+        # Historical shares may have no receipt. Only group earlier revisions
+        # with a verified final head in this project and the same merged PR.
+        matches = {}
+        for pr in pulls:
+            merged = datetime.fromisoformat(pr["mergedAt"]).timestamp()
+            head = completed.get(pr["headRefOid"])
+            if not head or head["decided"] > merged:
+                continue
+            revisions = {node["commit"]["oid"] for node in pr["commits"]["nodes"]}
+            revisions.add(pr["headRefOid"])
+            for sha in candidates.keys() & revisions:
+                if candidates[sha]["decided"] <= merged:
+                    matches.setdefault(candidates[sha]["id"], pr["number"])
+        return {"reviews": [{"id": bid, "number": number} for bid, number in matches.items()]}
 
     @app.get("/desk/projects/{slug}/deployment/workflows", dependencies=auth)
     def workflows(slug: str, db=session):

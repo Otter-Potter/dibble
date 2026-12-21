@@ -124,7 +124,7 @@ class Browser(unittest.TestCase):
         with sqlite3.connect(self.http.app.state.database) as db:
             db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
         page = self.page(1440)
-        self.assertTrue(page.get_by_role("button", name="Share feedback").is_disabled())
+        self.assertFalse(page.locator("header .share").is_visible())
         page.get_by_role("button", name="Project settings").click()
         self.assertTrue(page.locator('[name="enabled"]').is_checked())
         page.get_by_role("button", name="Cancel").click()
@@ -133,11 +133,35 @@ class Browser(unittest.TestCase):
                            json={"status": "approved", "revision": "e"*40}).raise_for_status()
         for width in (390, 1440):
             page = self.page(width)
+            self.assertFalse(page.locator("header [data-do=handoff]").is_visible())
             page.get_by_role("button", name="Approve & deploy").click()
             page.get_by_text("Configure the deployment GitHub App first.").wait_for()
             page.locator("#panel").get_by_text("Share feedback").click()
             page.locator(".share-summary").wait_for()
             page.close()
+        self.assertFalse(self.errors)
+
+    def test_legacy_merge_evidence_only_filters_confirmed_reviews(self):
+        self.prepare_agent_review()
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
+        p = self.page(1440)
+        p.route("**/desk/projects/demo/merged-reviews", lambda route: route.fulfill(
+            json={"reviews": [{"id": 1, "number": 7}]}))
+        with patch("deployment.configured", return_value=True):
+            p.reload()
+            p.locator("#side").wait_for()
+            queue = p.locator("#side [data-do=inbox]")
+            queue.click()
+            p.get_by_text("No reviews waiting.").wait_for()
+            self.assertEqual(p.locator("#side .queue-count").count(), 0)
+            p.locator("#side [data-do=history]").click()
+            p.locator("#panel a.choice").get_by_text("PR #7 merged").wait_for()
+            p.route("**/desk/projects/demo/merged-reviews", lambda route: route.fulfill(
+                status=502, json={"detail": "GitHub unavailable"}))
+            queue.click()
+            p.locator("#panel a.choice").get_by_text("Ready to share").wait_for()
+            self.assertEqual(p.locator("#side .queue-count").all_inner_texts(), ["1", "1"])
         self.assertFalse(self.errors)
 
     def test_merge_only_clears_queue_after_confirmation(self):
@@ -149,6 +173,9 @@ class Browser(unittest.TestCase):
         p = self.page(1440)
         info = dict(repo="example/demo", number=1, snapshot="s", sha="a"*40, revision="e"*40, workflow="check.yml")
         p.route("**/desk/builds/1/deployment", lambda route: route.fulfill(json=info))
+        p.locator("#side [data-do=inbox]").click()
+        p.locator("#panel a.choice").get_by_text("Ready to deploy").wait_for()
+        p.keyboard.press("Escape")
         p.get_by_role("button", name="Approve & deploy").click()
         p.locator("#confirm-merge").wait_for()
         self.assertEqual(p.locator("#side .queue-count").all_text_contents(), ["1", "1"])
@@ -375,6 +402,7 @@ class Browser(unittest.TestCase):
                     page.locator("header [data-do=drawer]").click()
                 trigger = page.locator(f"#side [data-do={action}]")
                 trigger.click()
+                page.get_by_role("heading", name=title, exact=True).wait_for()
                 self.assertEqual(page.locator("#panel-title").inner_text(), title)
                 panel = page.locator("#panel")
                 self.assertTrue(panel.evaluate("el => el.scrollWidth <= el.clientWidth"))
@@ -383,7 +411,8 @@ class Browser(unittest.TestCase):
                 if action == "newBuild":
                     panel.locator("input[name=title]").fill("Sample")
                 else:
-                    self.assertEqual(panel.locator("a.choice").first.get_attribute("href"), "?build=1")
+                    href = "?build=1&next=1" if action == "inbox" else "?build=1"
+                    self.assertEqual(panel.locator("a.choice").first.get_attribute("href"), href)
                 page.keyboard.press("Escape")
                 self.assertFalse(panel.is_visible())
             if width == 320:
@@ -402,29 +431,76 @@ class Browser(unittest.TestCase):
         available = work.bounding_box()["width"]
         collapse = p.get_by_role("button", name="Collapse sidebar")
         expand = p.get_by_role("button", name="Expand sidebar")
+        queue = side.get_by_role("button", name="Review queue")
+        feature = side.get_by_role("button", name="A second feature")
+        feature_label = side.get_by_text("A second feature", exact=True)
+        readable = """label => label.checkVisibility({opacityProperty: true, visibilityProperty: true})
+            && label.getBoundingClientRect().width > 1 && parseFloat(getComputedStyle(label).fontSize) > 0"""
+
+        def wait_for_width(wide):
+            p.wait_for_function("""([wide, normal]) => {
+                const side = document.querySelector("#side");
+                if (!side || side.getAnimations().length) return false;
+                const width = side.getBoundingClientRect().width;
+                return wide ? width >= normal * 0.95 : width >= 48 && width <= 80;
+            }""", arg=[wide, width])
+
         collapse.click()
         self.assertEqual(expand.get_attribute("aria-expanded"), "false")
+        p.mouse.move(900, 200)
+        wait_for_width(False)
         compact = side.bounding_box()["width"]
-        self.assertLess(compact, width * 0.6)
-        self.assertGreater(work.bounding_box()["width"], available)
+        folded_work = work.bounding_box()
+        self.assertGreater(folded_work["width"], available)
         self.assertTrue(side.evaluate("el => el.scrollWidth <= el.clientWidth"))
-        self.assertEqual(side.locator(".queue-count").all_inner_texts(), ["1", "1"])
+        self.assertEqual(side.locator(".queue-count:visible").all_inner_texts(), ["1", "1"])
         self.assertTrue(side.get_by_role("link", name="All projects").is_visible())
-        self.assertTrue(side.get_by_role("button", name="Review queue").is_visible())
-        side.get_by_title("A second feature", exact=True).click()
+        self.assertTrue(queue.locator("svg").is_visible())
+        self.assertTrue(feature.locator("svg").is_visible())
+        self.assertFalse(feature_label.evaluate(readable))
+
+        p.mouse.move(24, 200)
+        wait_for_width(True)
+        self.assertEqual(work.bounding_box(), folded_work)
+        self.assertTrue(feature_label.evaluate(readable))
+        self.assertIn(feature_label.evaluate("el => getComputedStyle(el).textAlign"), ("left", "start"))
+        queue.click()
+        panel = p.locator("#panel")
+        panel.wait_for()
+        p.mouse.move(900, 200)
+        wait_for_width(False)
+        queue_bounds = panel.bounding_box()
+        review_bounds = work.bounding_box()
+        p.mouse.move(24, 200)
+        wait_for_width(True)
+        self.assertEqual(panel.bounding_box(), queue_bounds)
+        self.assertEqual(work.bounding_box(), review_bounds)
+        p.keyboard.press("Escape")
+        feature.click()
         self.assertEqual(p.locator(".intro h1").inner_text(), "A second feature")
+        p.mouse.move(900, 200)
+        wait_for_width(False)
         self.assertEqual(side.bounding_box()["width"], compact)
         p.reload()
-        expand.wait_for()
+        wait_for_width(False)
         self.assertEqual(side.bounding_box()["width"], compact)
+        p.keyboard.press("Tab")
+        wait_for_width(True)
+        self.assertTrue(side.evaluate("el => el.contains(document.activeElement)"))
+        self.assertEqual(work.bounding_box(), folded_work)
         p.set_viewport_size({"width": 1040, "height": 844})
         p.locator("header [data-do=drawer]").tap()
         self.assertGreater(side.bounding_box()["width"], compact * 2)
         self.assertFalse(expand.is_visible() or collapse.is_visible())
         p.keyboard.press("Escape")
         p.set_viewport_size({"width": 1440, "height": 844})
+        p.mouse.move(24, 200)
+        wait_for_width(True)
         expand.click()
         self.assertEqual(collapse.get_attribute("aria-expanded"), "true")
+        p.mouse.move(900, 200)
+        p.reload()
+        wait_for_width(True)
         self.assertEqual(side.bounding_box()["width"], width)
         self.assertFalse(self.errors)
 
@@ -501,12 +577,14 @@ class Browser(unittest.TestCase):
         queue = p.locator("[data-do=inbox]")
         self.assertEqual(queue.locator(".count").inner_text(), "2")
         queue.click()
+        p.locator("#panel a.choice").first.wait_for()
         self.assertEqual(p.locator("#panel a.choice").count(), 2)
-        p.locator('#panel a[href="?build=1"]').click()
+        p.locator('#panel a[href="?build=1&next=1"]').click()
         p.locator("#paper img").wait_for()
         self.assertEqual(p.get_by_role("link", name="All projects").locator(".count").inner_text(), "2")
         self.assertEqual(queue.locator(".count").inner_text(), "1")
         queue.click()
+        p.locator("#panel a.choice").first.wait_for()
         self.assertEqual(p.locator("#panel a.choice").count(), 1)
         self.assertNotIn("Other build", p.locator("#panel").inner_text())
         self.assertNotIn("Second", p.locator("#panel").inner_text())
@@ -522,6 +600,45 @@ class Browser(unittest.TestCase):
             self.assertEqual(p.locator("#fields textarea").input_value(), "Original")
             p.keyboard.press("Escape")
             self.assertEqual(p.locator("#comment").input_value(), "Draft")
+        self.assertFalse(self.errors)
+
+    def test_queue_refreshes_for_decisions_and_sharing_in_another_tab(self):
+        p = self.page(1440, ".dashboard", "")
+        queue = p.locator("[data-do=inbox]")
+        headers = {"X-Review": "1"}
+        self.http.post("/desk/features/1/decision", headers=headers, json=dict(
+            status="changes", message="Check spacing", revision="e"*40)).raise_for_status()
+        queue.click()
+        choice = p.locator("#panel a.choice")
+        self.assertEqual(choice.get_attribute("href"), "?build=1&next=1")
+        self.assertIn("1 feature left", choice.inner_text())
+        self.assertIn("Needs review", choice.inner_text())
+        self.assertEqual(queue.locator(".count").inner_text(), "1")
+        choice.click()
+        self.assertEqual(p.locator(".intro h1").inner_text(), "A second feature")
+        self.assertFalse(p.locator("header .share").is_visible())
+        p.locator("#comment").fill("Keep this draft")
+
+        self.connect_agent()
+        other = self.page(1440, ".intro h1", "?build=1&feature=2")
+        other.locator(".decision [data-value=approved]").click()
+        other.locator("#fields button[type=submit]").click()
+        other.locator("#panel").wait_for(state="hidden")
+        queue.click()
+        choice.get_by_text("Ready to share").wait_for()
+        self.assertEqual(p.locator("#side .queue-count").all_inner_texts(), ["1", "1"])
+        p.keyboard.press("Escape")
+        self.assertEqual(p.locator("#comment").input_value(), "Keep this draft")
+
+        other.get_by_role("button", name="Share review").click()
+        other.get_by_role("button", name="Share with Codex").click()
+        other.locator(".receipt").wait_for()
+        queue.click()
+        p.locator("#panel").get_by_text("No reviews waiting.").wait_for()
+        self.assertEqual(p.locator("#side .queue-count").count(), 0)
+        p.keyboard.press("Escape")
+        p.locator("#side [data-do=history]").click()
+        choice.get_by_text("Shared").wait_for()
         self.assertFalse(self.errors)
 
     def test_dashboard_to_comment_editor(self):
@@ -622,13 +739,14 @@ class Browser(unittest.TestCase):
             p.locator("#fields button[type=submit]").click()
             p.locator("#panel").wait_for(state="hidden")
 
-        self.assertTrue(share.is_disabled())
+        self.assertFalse(share.is_visible())
         decide("changes")
-        self.assertTrue(share.is_disabled())
+        self.assertFalse(share.is_visible())
         queue = p.locator("#side [data-do=inbox]")
         self.assertEqual(queue.locator(".count").inner_text(), "1")
         p.locator("[data-do=next]").click()
         decide("changes")
+        self.assertEqual(p.locator("#side .queue-count").all_inner_texts(), ["1", "1"])
         self.assertTrue(share.is_enabled())
         self.assertEqual(share.evaluate("el => getComputedStyle(el).backgroundColor"), "rgb(0, 121, 112)")
         self.assertIn("2 / 2", p.locator("#side .caps").inner_text())
@@ -642,23 +760,26 @@ class Browser(unittest.TestCase):
         p.keyboard.press("Escape")
         self.assertEqual(queue.locator(".count").inner_text(), "1")
         queue.click()
-        self.assertEqual(p.locator("#panel a.choice").count(), 1)
+        p.locator("#panel a.choice").get_by_text("Ready to share").wait_for()
         p.keyboard.press("Escape")
         p.set_viewport_size({"width": 390, "height": 844})
         p.locator(".mobileDock [data-do=decide]").tap()
         p.locator("#panel [data-value=pending]").tap()
         p.locator("#fields button[type=submit]").tap()
         p.locator("#panel").wait_for(state="hidden")
-        self.assertTrue(share.is_disabled())
+        self.assertFalse(share.is_visible())
         self.assertFalse(self.errors)
 
-    def prepare_agent_review(self):
+    def connect_agent(self):
         with sqlite3.connect(self.http.app.state.database) as db:
             db.execute("INSERT INTO agent_clients VALUES ('demo','{}',?)", (now(),))
             db.execute("""INSERT INTO agent_connections
                 (project,client,label,callback,publish,created,access,expiry,refresh_expiry)
                 VALUES ('demo','demo','Codex','client.example',0,?,'fake',?,?)""",
                        (now(), now()+600, now()+600))
+
+    def prepare_agent_review(self):
+        self.connect_agent()
         for fid in (1, 2):
             self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
                            json={"status": "changes", "message": "Check spacing", "revision": "e"*40}).raise_for_status()
@@ -666,6 +787,10 @@ class Browser(unittest.TestCase):
     def test_share_to_connected_agent(self):
         self.prepare_agent_review()
         p = self.page(1440)
+        p.evaluate("""() => {
+            window.writes = [];
+            Object.defineProperty(navigator, "clipboard", {value: {writeText: async text => writes.push(text)}});
+        }""")
         rail = p.locator("#rail")
         panel = p.locator("#panel")
         rail.locator("[data-do=buildInfo]").first.click()
@@ -693,14 +818,25 @@ class Browser(unittest.TestCase):
         self.assertNotIn("Connected agents", p.locator("#panel").inner_text())
         self.assertNotIn("Choose an agent", p.locator("#panel").inner_text())
         self.assertEqual(p.locator("#panel a[href='?agents=1']").count(), 0)
-        p.get_by_role("button", name="Share with Codex").click()
-        p.get_by_text("Ask your agent to check the review.", exact=True).wait_for()
+        send = p.get_by_role("button", name="Share with Codex")
+        p.route("**/desk/builds/1/share/*/*", lambda r: r.fulfill(status=409, json={"detail": "Review changed"}), times=1)
+        send.click()
+        panel.get_by_text("Review changed", exact=True).wait_for()
+        self.assertEqual(p.evaluate("writes"), [])
+        send.click()
+        panel.get_by_text("Prompt in clipboard", exact=True).wait_for()
+        self.assertEqual(p.evaluate("writes"), ["Feedback shared in Dibble for review #1."])
         p.locator(".receipt").wait_for()
         self.assertFalse(any("/pulls" in url or "/github" in url for url in requests))
         self.assertEqual(panel.locator("[role=alert]").inner_text(), "")
         self.assertNotIn("GitHub", p.locator("#panel").inner_text())
         self.assertNotIn("Copy", p.locator("#panel").inner_text())
         self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
+        p.keyboard.press("Escape")
+        p.set_viewport_size({"width": 1440, "height": 844})
+        p.get_by_role("button", name="View sharing receipt").click()
+        panel.locator(".receipt").wait_for()
+        self.assertEqual(p.evaluate("writes.length"), 1)
         self.assertFalse(self.errors)
 
     def test_submitted_review_queue_and_history(self):
@@ -770,6 +906,45 @@ class Browser(unittest.TestCase):
                 p.reload()
                 p.get_by_role("button", name="View history").click()
                 self.assertEqual(p.get_by_role("button", name="Reopen review").count(), 0)
+        self.assertFalse(self.errors)
+
+    def test_share_prompt_uses_reviewed_pr(self):
+        self.prepare_agent_review()
+        for version, title, notes in [
+            ("PR #13 · abc", "Beta", ""),
+            ("v1", "PR #13 · Beta", ""),
+            ("v1", "Beta", "See https://github.com/Example/Demo/pull/13 for details."),
+        ]:
+            with self.subTest(version=version, title=title, notes=notes):
+                with sqlite3.connect(self.http.app.state.database) as db:
+                    db.execute("UPDATE builds SET version=?, title=?, notes=? WHERE id=1", (version, title, notes))
+                p = self.page(1440)
+                p.evaluate("""Object.defineProperty(navigator, "clipboard",
+                    {value: {writeText: async text => {window.copied = text}}})""")
+                p.get_by_role("button", name="Share review", exact=True).click()
+                p.get_by_role("button", name="Share with Codex").click()
+                p.get_by_text("Prompt in clipboard", exact=True).wait_for()
+                self.assertEqual(p.evaluate("window.copied"), "PR #13 feedback shared in Dibble.")
+                p.close()
+                self.http.post("/desk/builds/1/reopen", headers={"X-Review": "1"},
+                               json={"revision": "e"*40}).raise_for_status()
+        self.assertFalse(self.errors)
+
+    def test_share_prompt_without_clipboard_permission(self):
+        self.prepare_agent_review()
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("UPDATE builds SET notes='https://github.com/other/demo/pull/13' WHERE id=1")
+        p = self.page(390)
+        p.evaluate("""Object.defineProperty(navigator, "clipboard",
+            {value: {writeText: async () => {throw new Error("Blocked")}}})""")
+        p.get_by_role("button", name="Share review", exact=True).tap()
+        p.get_by_role("button", name="Share with Codex").tap()
+        panel = p.locator("#panel")
+        panel.get_by_text("Feedback shared in Dibble for review #1.", exact=True).wait_for()
+        panel.get_by_role("button", name="Copy prompt").tap()
+        panel.get_by_text("Select the prompt above and copy it manually.", exact=True).wait_for()
+        self.assertTrue(panel.locator(".receipt").is_visible())
+        self.assertEqual(panel.locator("[data-do=shareAgent]").count(), 0)
         self.assertFalse(self.errors)
 
     def test_mobile_screenshot_uses_full_content_height(self):
