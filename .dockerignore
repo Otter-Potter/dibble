@@ -16,3 +16,6 @@
 !skills/**
 !reviewer_auth.py
 !deployment.py
+
+# Never package local maps, even under web or skills.
+**/graphify-out
