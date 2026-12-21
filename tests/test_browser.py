@@ -298,6 +298,40 @@ class Browser(unittest.TestCase):
             page.close()
         self.assertFalse(self.errors)
 
+    def test_compact_sidebar(self):
+        p = self.page(1440)
+        side = p.locator("#side")
+        work = p.locator("#work")
+        width = side.bounding_box()["width"]
+        available = work.bounding_box()["width"]
+        collapse = p.get_by_role("button", name="Collapse sidebar")
+        expand = p.get_by_role("button", name="Expand sidebar")
+        collapse.click()
+        self.assertEqual(expand.get_attribute("aria-expanded"), "false")
+        compact = side.bounding_box()["width"]
+        self.assertLess(compact, width * 0.6)
+        self.assertGreater(work.bounding_box()["width"], available)
+        self.assertTrue(side.evaluate("el => el.scrollWidth <= el.clientWidth"))
+        self.assertEqual(side.locator(".queue-count").all_inner_texts(), ["1", "1"])
+        self.assertTrue(side.get_by_role("link", name="All projects").is_visible())
+        self.assertTrue(side.get_by_role("button", name="Review queue").is_visible())
+        side.get_by_title("A second feature", exact=True).click()
+        self.assertEqual(p.locator(".intro h1").inner_text(), "A second feature")
+        self.assertEqual(side.bounding_box()["width"], compact)
+        p.reload()
+        expand.wait_for()
+        self.assertEqual(side.bounding_box()["width"], compact)
+        p.set_viewport_size({"width": 1040, "height": 844})
+        p.locator("header [data-do=drawer]").tap()
+        self.assertGreater(side.bounding_box()["width"], compact * 2)
+        self.assertFalse(expand.is_visible() or collapse.is_visible())
+        p.keyboard.press("Escape")
+        p.set_viewport_size({"width": 1440, "height": 844})
+        expand.click()
+        self.assertEqual(collapse.get_attribute("aria-expanded"), "true")
+        self.assertEqual(side.bounding_box()["width"], width)
+        self.assertFalse(self.errors)
+
     def test_project_dropdown(self):
         self.http.post("/desk/projects", json={"slug": "second", "name": "Second Project"},
                        headers={"X-Review": "1"}).raise_for_status()
@@ -599,6 +633,13 @@ class Browser(unittest.TestCase):
         self.assertIn("Check spacing", rail.locator(".decision").inner_text())
         self.assertEqual(rail.locator("[data-do=decide]:enabled").count(), 0)
         self.assertEqual(share.and_(p.locator(":enabled")).count(), 0)
+        reopen = rail.locator(".decision").get_by_role("button", name="Reopen review")
+        history = rail.get_by_role("button", name="View history")
+        self.assertGreater(reopen.bounding_box()["y"], history.bounding_box()["y"])
+        reopen.click()
+        panel.get_by_role("button", name="Cancel").click()
+        self.assertTrue(reopen.is_visible())
+        self.assertFalse(queue.locator(".count").is_visible())
         p.get_by_role("button", name="View sharing receipt").click()
         panel.locator(".receipt").wait_for()
         self.assertEqual(panel.locator("[data-do=shareAgent]").count(), 0)
@@ -611,13 +652,50 @@ class Browser(unittest.TestCase):
         p.keyboard.press("Escape")
         p.locator(".project-open").click()
         p.get_by_role("button", name="Decision history").click()
-        panel.get_by_role("button", name="Reopen review").click()
+        self.assertTrue(panel.get_by_role("button", name="Reopen review").is_visible())
+        p.keyboard.press("Escape")
+        reopen.click()
         panel.locator("#fields button[type=submit]").click()
         rail.locator("[data-value=approved]").wait_for()
         self.assertEqual(queue.locator(".count").inner_text(), "1")
         self.assertEqual(all_projects.locator(".count").inner_text(), "1")
         self.assertTrue(share.is_enabled())
         self.assertIn("Check spacing", rail.locator(".decision").inner_text())
+        self.assertFalse(self.errors)
+
+    def test_finalised_shared_reviews_cannot_reopen(self):
+        self.prepare_agent_review()
+        p = self.page(1440)
+        review = self.http.get("/desk/builds/1").json()
+        review["submitted"] = "agent"
+        p.route("**/desk/builds/1", lambda route: route.fulfill(json=review))
+        for state in ("released", "archived", "merged"):
+            with self.subTest(state=state), patch.dict(review, {state: True}):
+                p.reload()
+                p.get_by_role("button", name="View history").click()
+                self.assertEqual(p.get_by_role("button", name="Reopen review").count(), 0)
+        self.assertFalse(self.errors)
+
+    def test_mobile_screenshot_uses_full_content_height(self):
+        for width in (390, 1440):
+            with self.subTest(width=width):
+                p = self.page(width)
+                p.get_by_role("button", name="Mobile", exact=True).click()
+                paper = p.locator("#paper")
+                viewport = p.locator("#viewport")
+                height = paper.bounding_box()["height"]
+                self.assertGreater(height, 844)
+                self.assertGreaterEqual(viewport.evaluate("v => v.clientHeight"), height)
+                self.assertTrue(viewport.evaluate("v => v.scrollHeight === v.clientHeight"))
+                p.locator("#work").evaluate("w => w.scrollTop = w.scrollHeight")
+                bottom = paper.evaluate("el => el.getBoundingClientRect().bottom")
+                limit = p.locator(".mobileDock").bounding_box()["y"] if width == 390 else 844
+                self.assertLessEqual(bottom, limit)
+                self.assertGreater(p.locator(".bar").bounding_box()["y"], 0)
+                p.get_by_role("button", name="Zoom in").click()
+                self.assertGreater(paper.bounding_box()["height"], height)
+                self.assertTrue(viewport.evaluate("v => v.scrollHeight === v.clientHeight"))
+                p.close()
         self.assertFalse(self.errors)
 
     def test_mobile_rectangle(self):

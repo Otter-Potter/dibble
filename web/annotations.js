@@ -15,6 +15,12 @@ try {
   // Browser storage may be disabled. Keep the selection in memory.
 }
 const feedbackDrafts = new Map();
+const phoneScreen = matchMedia("(max-width: 780px)");
+function fitScreenshotHeight() {
+  $("#canvas")?.classList.toggle("full-height", !!image &&
+    (phoneScreen.matches || device(image.label) === "smartphone"));
+}
+phoneScreen.addEventListener("change", fitScreenshotHeight);
 function device(label) {
   return /mobile|phone/i.test(label)
     ? "smartphone"
@@ -25,6 +31,7 @@ function device(label) {
         : "image";
 }
 function drawCanvas() {
+  fitScreenshotHeight();
   const shots = feature.images.filter((i) => !i.prior);
   if (!image) {
     $("#canvas").innerHTML =
@@ -47,15 +54,7 @@ function drawCanvas() {
   </div><div id="viewport"><div id="paper"><img src="/desk/images/${source.id}" alt="${attr(feature.title + " · " + source.label)}" width="${source.width}" height="${source.height}" draggable="false"><div id="marks"></div></div></div></div>`;
   updatePreviewButton();
   const paper = $("#paper");
-  function size() {
-    if (!paper.isConnected) return;
-    const width = Math.min(source.width, $("#viewport").clientWidth - (innerWidth < 640 ? 16 : 48));
-    paper.style.width = Math.max(1, width * zoom) + "px";
-  }
-  size();
-  if (window.paperWatcher) window.paperWatcher.disconnect();
-  window.paperWatcher = new ResizeObserver(size);
-  window.paperWatcher.observe($("#viewport"));
+  paper.style.width = `min(${source.width * zoom}px, ${100 * zoom}%)`;
   drawMarks();
   if (before || closed()) return;
   paper.classList.toggle("drawing", tool !== "pin");
@@ -174,7 +173,8 @@ function drawRail() {
     ${last?.message ? `<p>${attr(last.message)}</p>` : ""}
     ${
       closed()
-        ? btn("buildInfo", "history", "View history", "outline full")
+        ? `<div class="history-actions">${btn("buildInfo", "history", "View history", "outline")}
+            ${reopenReviewButton("plain")}</div>`
         : `<div class="choices">${btn("decide", "check", "Approve", "accept", "", "data-value=approved")}
     ${btn("decide", "message-square", "Request changes", "outline", "", "data-value=changes")}
     ${btn("decide", "x", "Reject", "plain danger", "", "data-value=rejected")}</div>`

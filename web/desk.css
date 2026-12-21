@@ -285,6 +285,10 @@ header {
 }
 .logoRow {
   padding-left: 20px;
+  padding-right: 13px;
+}
+.sidebar-toggle {
+  display: none;
 }
 .brand {
   font-size: 19px;
@@ -648,6 +652,25 @@ header .crumb {
   scrollbar-width: thin;
   scrollbar-color: #b4bed0 transparent;
 }
+/* Scroll the review as one page. Keep horizontal panning inside a zoomed shot. */
+body:not(.enlarged) #canvas.full-height {
+  flex: none;
+  min-height: 0;
+}
+body:not(.enlarged) .full-height .stage {
+  flex: none;
+  overflow: clip;
+}
+body:not(.enlarged) .full-height .bar {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+body:not(.enlarged) .full-height #viewport {
+  flex: none;
+  overflow-y: hidden;
+  overscroll-behavior-y: auto;
+}
 #paper {
   position: relative;
   cursor: crosshair;
@@ -892,7 +915,8 @@ header .crumb {
 .decision .row {
   margin-bottom: 12px;
 }
-.choices {
+.choices,
+.history-actions {
   display: grid;
   gap: 7px;
   margin-top: 10px;
@@ -936,7 +960,7 @@ header .crumb {
 #panel .choice > span:first-child:not(.avatar) {
   flex: 1 1 130px;
 }
-#panel .choice[aria-current], #side [aria-expanded=true] {
+#panel .choice[aria-current], #side [aria-expanded=true]:not(.sidebar-toggle) {
   background: var(--dim);
   color: var(--accent);
 }
@@ -1192,6 +1216,71 @@ body.sign {
 @media (min-width: 1041px) {
   .step [data-do="drawer"] {
     pointer-events: none;
+  }
+  .sidebar-toggle {
+    display: inline-flex;
+  }
+  #side.compact {
+    --side: 108px;
+    scrollbar-width: thin;
+  }
+  #side.compact .logoRow {
+    padding-inline: 12px;
+    gap: 4px;
+  }
+  #side.compact .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  #side.compact :is(.sideBody, footer) {
+    padding: 8px 5px;
+  }
+  #side.compact :is(.left, .feat, .switcher, .sideBody > .primary) {
+    position: relative;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 4px;
+    padding: 7px 2px;
+    width: 100%;
+    font-size: 11px;
+    line-height: 1.25;
+    text-align: center;
+  }
+  #side.compact .count {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    padding: 1px 5px;
+    font-size: 10px;
+  }
+  #side.compact .switcher {
+    margin: 4px 0 8px;
+  }
+  #side.compact .switcher svg {
+    position: absolute;
+    right: 5px;
+    top: 14px;
+  }
+  #side.compact .switcher span:nth-child(2) {
+    flex: none;
+    max-width: 100%;
+  }
+  #side.compact .feat span:nth-child(2) {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
+  #side.compact .divider {
+    margin: 10px 4px;
+  }
+  #side.compact .caps {
+    flex-wrap: wrap;
+    justify-content: center;
+    font-size: 9px;
+    gap: 4px;
+    margin: 0 0 5px;
   }
 }
 @media (max-width: 780px) {

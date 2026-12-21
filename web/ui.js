@@ -65,6 +65,12 @@ let catalog,
   focusNote = null;
 let timer;
 const actions = {};
+let compactSidebar = false;
+try {
+  compactSidebar = localStorage.getItem("dibble.sidebar") === "compact";
+} catch {
+  // The toggle still works when browser storage is unavailable.
+}
 const closed = (b = build) => !!(b?.submitted || b?.merged || b?.released || b?.archived);
 function notify(msg) {
   clearTimeout(timer);
@@ -184,6 +190,22 @@ actions.drawer = () => {
   if (document.body.classList.contains("feedback")) document.body.classList.remove("feedback");
   else document.body.classList.toggle("drawer");
 };
+function sidebarToggle() {
+  return btn("toggleSidebar", compactSidebar ? "expand-sidebar" : "collapse-sidebar",
+    "", "plain sidebar-toggle", compactSidebar ? "Expand sidebar" : "Collapse sidebar",
+    `aria-expanded="${!compactSidebar}" aria-controls="side"`);
+}
+actions.toggleSidebar = (button) => {
+  compactSidebar = !compactSidebar;
+  $("#side").classList.toggle("compact", compactSidebar);
+  button.outerHTML = sidebarToggle();
+  $(".sidebar-toggle").focus({ preventScroll: true });
+  try {
+    localStorage.setItem("dibble.sidebar", compactSidebar ? "compact" : "expanded");
+  } catch {
+    notify("Sidebar changed for this page only.");
+  }
+};
 const queueProjects = () => project ? [project] : catalog.projects;
 function buildChoice(b, detail) {
   return `<a class="choice" href="?build=${b.id}" ${b.id === build?.id ? 'aria-current="page"' : ""}>
@@ -212,16 +234,16 @@ const decided = (f) => ["approved", "changes", "rejected"].includes(f.status);
 const canShare = () => !closed() && !!build?.features.length && build.features.every(decided);
 function sidebar() {
   const progress = build?.features.filter(decided).length;
-  return `<aside id="side"><div class="logoRow">${brand}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
+  return `<aside id="side" class="${compactSidebar ? "compact" : ""}"><div class="logoRow">${brand}${sidebarToggle()}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
     <div class="sideBody">
     <a class="plain left btn" href="/review/">${icon("layers")}All projects${queueCount()}</a>
-    ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
+    ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu" title="${attr(project.name)}">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
     <button class="plain left" data-do="inbox">${icon("inbox")}Review queue${queueCount(queueProjects())}</button>
     ${project ? btn("history", "history", "Build history", "plain left") + btn("newBuild", "plus", "New review", "plain left") : ""}
     ${
       build
         ? `<div class="divider"></div><div class="row caps">Features<span>${progress} / ${build.features.length}</span></div>
-    <div class="features">${build.features.map((f) => `<button data-do="feature" data-id="${f.id}" class="plain feat ${feature.id === f.id ? "selected" : ""}" ${feature.id === f.id ? 'aria-current="page"' : ""}><span class="${f.status}" title="${lab[f.status]}">${icon(glyph[f.status], 16)}</span><span>${attr(f.title)}</span>${f.comments.filter((c) => !c.resolved).length ? `<b class="count">${f.comments.filter((c) => !c.resolved).length}</b>` : ""}</button>`).join("")}</div>
+    <div class="features">${build.features.map((f) => `<button data-do="feature" data-id="${f.id}" class="plain feat ${feature.id === f.id ? "selected" : ""}" ${feature.id === f.id ? 'aria-current="page"' : ""}><span class="${f.status}" title="${lab[f.status]}">${icon(glyph[f.status], 16)}</span><span title="${attr(f.title)}">${attr(f.title)}</span>${f.comments.filter((c) => !c.resolved).length ? `<b class="count">${f.comments.filter((c) => !c.resolved).length}</b>` : ""}</button>`).join("")}</div>
     ${build.notes ? btn("notes", "file-text", "Release notes", "plain left") : ""}`
         : ""
     }

@@ -173,6 +173,10 @@ actions.decide = (el) => {
     "replace",
   );
 };
+function reopenReviewButton(classes) {
+  if (!build.submitted || build.merged || build.archived || build.released) return "";
+  return btn("reopen", "rotate-ccw", "Reopen review", classes);
+}
 actions.buildInfo = () => {
   show(
     "Review history",
@@ -181,7 +185,7 @@ actions.buildInfo = () => {
     ${build.submitted === "agent" ? btn("receipt", "check", "View sharing receipt", "outline full") : ""}
     ${build.features.map((f) => `<div class="history"><h3>${attr(f.title)}</h3>${f.decisions.map((d) => `<div class="row">${badge(d.status)} <small>${dateLabel(d.created)}</small></div><p>${attr(d.message)}</p>`).join("") || "<p>No decisions recorded.</p>"}</div>`).join("")}
     <div class="row foot">${!closed() && feature.status !== "pending" ? btn("decide", "rotate-ccw", "Reopen feature", "outline", "", "data-value=pending") : ""}
-    ${build.submitted && !build.merged && !build.archived && !build.released ? btn("reopen", "rotate-ccw", "Reopen review", "outline") : ""}
+    ${reopenReviewButton("outline")}
     ${build.status === "approved" ? btn("released", "rocket", "Record release", "primary") : ""}</div>`,
     "beside",
   );
@@ -196,6 +200,8 @@ actions.reopen = () =>
       await api("builds/" + build.id + "/reopen", { revision: build.revision });
       location.reload();
     },
+    "primary",
+    "replace",
   );
 actions.released = () =>
   form(

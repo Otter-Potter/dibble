@@ -64,11 +64,15 @@ Select a project card to open its newest outstanding review, starting with the f
 
 **All projects** shows the total number of outstanding reviews and takes you back to the dashboard. The dashboard queue covers all projects. Inside a project, **Review queue** counts only that project's reviews. Empty queues have no badge. A review stays in the queue until you share it with an agent, submit it to a private PR, merge it in Dibble or record a release. Archived builds stay out of the queue.
 
-**Build history** includes unfinished reviews, which remain editable. Submitted reviews are read-only. To correct one before merge or release, choose **View history → Reopen review** and confirm. This restores it to the queue with decisions and comments intact, clears its agent receipt, and leaves any previously posted PR comment in place. Share again when ready. Merged, released and archived reviews stay locked.
+On desktop, **Collapse sidebar** gives screenshots more room and keeps icons, short labels and counts visible. Use **Expand sidebar** to switch back. Your browser remembers the setting.
+
+**Build history** includes unfinished reviews, which remain editable. Submitted reviews are read-only. To correct one before merge or release, choose **Reopen review** below **View history** and confirm. This restores it to the queue with decisions and comments intact, clears its agent receipt, and leaves any previously posted PR comment in place. Share again when ready. Merged, released and archived reviews stay locked.
 
 ## First review
 
 Select **New review** and supply the full commit SHA or SHA-256 digest of the build you are testing. Add one or more features, screenshots and test URLs. Use Mobile and Desktop as image filenames for automatic device selection. Add matching originals to enable the Before and After switch.
+
+Mobile screenshots appear at their full height. Scroll the review to see the whole image. The zoom and annotation tools stay in reach as you scroll.
 
 **Open test** goes to the URL you supplied. Use an isolated test environment with sample data. The hub does not build or execute incoming projects. For reproducible results, supply a URL pinned to the reviewed revision.
 
