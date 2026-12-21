@@ -9,3 +9,6 @@ data/
 .DS_Store
 
 .ruff_cache/
+
+# Local Graphify output, including accidental CLI runs from subdirectories
+graphify-out/
