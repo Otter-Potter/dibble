@@ -96,3 +96,16 @@ CREATE TABLE IF NOT EXISTS deployment_merges (
     repo TEXT NOT NULL, workflow TEXT NOT NULL, number INTEGER NOT NULL,
     sha TEXT NOT NULL, created INTEGER NOT NULL
 );
+
+-- A receipt can disappear when an agent disconnects. Keep the review state
+-- separately, including a NULL for a deliberate reopen after a PR export.
+CREATE TABLE IF NOT EXISTS review_submissions (
+    build INTEGER PRIMARY KEY REFERENCES builds(id) ON DELETE CASCADE,
+    via TEXT CHECK (via IN ('agent', 'pull'))
+);
+INSERT OR IGNORE INTO review_submissions SELECT build, 'agent' FROM agent_shares;
+
+CREATE VIEW IF NOT EXISTS reviewer_builds AS
+    SELECT b.*, s.via AS submitted, m.build IS NOT NULL AS merged
+    FROM builds b LEFT JOIN review_submissions s ON s.build=b.id
+    LEFT JOIN deployment_merges m ON m.build=b.id;

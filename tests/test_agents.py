@@ -154,17 +154,49 @@ class Agents(unittest.TestCase):
         self.assertEqual(self.owner.post(f"{path}/999/{preview['snapshot']}", json={}).status_code, 403)
         first = self.owner.post(send, json={}).raise_for_status().json()
         self.assertEqual(self.owner.post(send, json={}).json(), first)
+        self.assertEqual(first["submitted"], "agent")
         self.assertIsNone(first["agents"][0]["fetched_at"])
         def latest(tok):
             return self.tool(tok, "list_reviews", project="north")["structuredContent"]["reviews"][0]
         self.assertIn("shared_at", latest(token))
+        self.assertNotIn("submitted", latest(token))
         self.assertNotIn("shared_at", latest(self.authorise()["access_token"]))
         feedback = self.tool(token, "get_feedback", project="north", build=1)["structuredContent"]
         self.assertEqual(feedback["shared_at"], latest(token)["shared_at"])
         self.assertTrue(any(a.get("fetched_at") for a in self.owner.get(path).json()["agents"]))
+        revision = {"revision": "c" * 40}
+        self.assertEqual(self.owner.post("/desk/features/1/decision",
+                                        json={**revision, "status": "approved"}).status_code, 409)
+        self.assertEqual(self.owner.post("/desk/features/1/comments", json={"message": "Stale"}).status_code, 409)
+        reopen = "/desk/builds/1/reopen"
+        self.assertEqual(self.client.post(reopen, json=revision, headers=WRITE).status_code, 401)
+        self.assertEqual(self.owner.post(reopen, json={"revision": "a"*40}).status_code, 409)
+        self.owner.post(reopen, json=revision).raise_for_status()
+        self.assertNotIn("shared_at", latest(token))
         self.owner.post("/desk/features/1/comments", json={"message":"More detail"}).raise_for_status()
         self.assertNotIn("shared_at", latest(token))
         self.assertEqual(self.owner.post(send, json={}).status_code, 409)
+
+    def test_shared_review_upgrade_and_disconnect(self):
+        self.authorise()
+        for fid in (1, 2):
+            self.owner.post(f"/desk/features/{fid}/decision",
+                            json=dict(status="approved", revision="c"*40)).raise_for_status()
+        # Simulate a share made before the durable submission marker existed.
+        with sqlite3.connect(self.app.state.database) as db:
+            db.execute("INSERT INTO agent_shares(connection,build,shared_at) SELECT id,1,? FROM agent_connections",
+                       (now(),))
+        create(self.folder, settings=SETTINGS)
+        with sqlite3.connect(self.app.state.database) as db:
+            db.execute("PRAGMA foreign_keys=ON")
+            db.execute("DELETE FROM agent_connections")
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM agent_shares").fetchone()[0], 0)
+        create(self.folder, settings=SETTINGS)
+        project = next(p for p in self.owner.get("/desk/projects").json()["projects"] if p["slug"] == "north")
+        self.assertEqual(project["builds"][0]["submitted"], "agent")
+        self.assertEqual(self.owner.get("/desk/builds/1").json()["submitted"], "agent")
+        self.owner.post("/desk/builds/1/released", json={"revision": "c"*40}).raise_for_status()
+        self.assertEqual(self.owner.post("/desk/builds/1/reopen", json={"revision": "c"*40}).status_code, 409)
 
     def test_mcp_permissions_and_screenshot(self):
         tok = self.authorise()["access_token"]

@@ -28,7 +28,7 @@ function drawCanvas() {
   const shots = feature.images.filter((i) => !i.prior);
   if (!image) {
     $("#canvas").innerHTML =
-      `<div class="empty">${icon("file-text", 32)}<h2>Review the details</h2><p>${feature.target ? "Open the test to try this feature, then leave feedback." : "Read the description and leave your feedback."}</p></div>`;
+      `<div class="empty">${icon("file-text", 32)}<h2>Review the details</h2><p>${closed() ? "This review is read only." : feature.target ? "Open the test to try this feature, then leave feedback." : "Read the description and leave your feedback."}</p></div>`;
     return;
   }
   oldImage = feature.images.find((i) => i.prior && i.label === image.label);
@@ -42,7 +42,7 @@ function drawCanvas() {
     <div class="viewTabs">${shots.map((i) => btn("image", device(i.label), i.label, "plain", "", `data-id="${i.id}" aria-pressed="${image.id === i.id}"`)).join("")}</div>
     ${oldImage ? `<div class="compare viewTabs">${btn("prior", null, "Before", "plain", "", `aria-pressed="${before}"`)}${btn("after", null, "After", "plain", "", `aria-pressed="${!before}"`)}</div>` : ""}
   </div><div class="stage"><div class="bar row">
-    <div class="tools row">${closed() ? badge("archive") : before ? "<span>Original screenshot</span>" : tools}</div>
+    <div class="tools row">${closed() ? "<span>Read only</span>" : before ? "<span>Original screenshot</span>" : tools}</div>
     <div class="zoom row">${btn("minus", "minus", "", "plain", "Zoom out")}${btn("fit", null, zoom === 1 ? "Fit" : Math.round(zoom * 100) + "%", "plain", "Fit to width")}${btn("plus", "plus", "", "plain", "Zoom in")}<span class="vline"></span>${btn("large", "maximize-2", "", "plain", "Enlarge preview")}</div>
   </div><div id="viewport"><div id="paper"><img src="/desk/images/${source.id}" alt="${attr(feature.title + " · " + source.label)}" width="${source.width}" height="${source.height}" draggable="false"><div id="marks"></div></div></div></div>`;
   updatePreviewButton();
@@ -170,7 +170,7 @@ function drawRail() {
       <textarea id="comment" maxlength="6000" aria-label="Feedback" required rows="3" placeholder="${mark ? "What needs changing here?" : "Add a comment…"}">${attr(feedbackDrafts.get(feature.id) || "")}</textarea>
       <div class="row"><small>${mark ? "Pinned to screenshot" : "Feature feedback"}</small><button class="send primary" title="Save comment" aria-label="Save comment">${icon("send", 16)}</button></div></form>`
     }
-    <div class="decision"><div class="row"><h3>Decision</h3>${badge(closed() ? build.status : feature.status)}</div>
+    <div class="decision"><div class="row"><h3>Decision</h3>${badge(feature.status)}</div>
     ${last?.message ? `<p>${attr(last.message)}</p>` : ""}
     ${
       closed()

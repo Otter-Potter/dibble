@@ -58,9 +58,13 @@ docker compose --profile tls up -d --build
 
 The optional Caddy service obtains the certificate and forwards traffic. Use only one proxy for the hostname. The health check is available at `/health`.
 
-## Project dashboard
+## All projects
 
-After sign-in, select a project card to open its newest pending review, starting with the first undecided feature. If nothing is pending, the card opens the latest review or the empty project. Use **New review** or **Connect an agent** directly on a card. The dashboard queue covers all projects. Inside a project, the queue and its pending count apply only to that project. Select the Dibble logo or **Project dashboard** to return. Shared review links still open the specified build and feature.
+Select a project card to open its newest outstanding review, starting with the first undecided feature. If the queue is empty, the card opens the latest review or the empty project. Use **New review** or **Connect an agent** directly on a card. Shared review links still open the specified build and feature.
+
+**All projects** shows the total number of outstanding reviews and takes you back to the dashboard. The dashboard queue covers all projects. Inside a project, **Review queue** counts only that project's reviews. Empty queues have no badge. A review stays in the queue until you share it with an agent, submit it to a private PR, merge it in Dibble or record a release. Archived builds stay out of the queue.
+
+**Build history** includes unfinished reviews, which remain editable. Submitted reviews are read-only. To correct one before merge or release, choose **View history → Reopen review** and confirm. This restores it to the queue with decisions and comments intact, clears its agent receipt, and leaves any previously posted PR comment in place. Share again when ready. Merged, released and archived reviews stay locked.
 
 ## First review
 
@@ -72,7 +76,7 @@ Tap the screenshot to add a pin. Drag with the circle, rectangle, arrow or highl
 
 Tap a saved pin, a feedback number or **Edit** to revise the comment in the Feedback sidebar. The screenshot label still jumps to the mark. Saving keeps its number, location and resolution status. Reviewers can expand **Previous versions** to see earlier wording. Released and archived reviews are read-only. Agents get the latest wording. Already exported reports and GitHub issues remain unchanged.
 
-**Upgrading** Back up your existing volume first. Startup adds the `comment_edits` table automatically. Existing feedback starts at version zero. Previous versions contain private feedback and are included in review backups.
+**Upgrading** Back up your existing volume first. Startup adds `comment_edits`, `review_submissions` and the `reviewer_builds` view automatically. Existing agent receipts and matching private PR exports mark submitted reviews. Disconnecting an agent after upgrade keeps the submission recorded. Existing feedback starts at version zero. Previous versions contain private feedback and are included in review backups.
 
 ## Connect an agent
 
@@ -157,7 +161,7 @@ A new project can then start with “Add this project to my review system”. Gl
 
 After every feature has a decision, open **Share review** and choose **Share with** beside the intended connection. Only active connections with access to this project appear. Sharing works for public and private repositories. It never posts to GitHub or changes access rights. Other authorised agents retain their existing read access.
 
-Ask the agent to check reviews. MCP clients can find the selected review via `shared_at` in `list_reviews` and retrieve the exact revision with `get_feedback`. Reopen the panel to see when the agent fetched it. This receipt does not imply the agent has acted on the feedback. Sharing cannot start a chat. Changing a comment or decision clears the receipt and requires sharing again.
+Ask the agent to check reviews. MCP clients can find the selected review via `shared_at` in `list_reviews` and retrieve the exact revision with `get_feedback`. Choose **Shared** or **View sharing receipt** in review history to see when the agent fetched it. This receipt does not imply the agent has acted on the feedback. Sharing cannot start a chat.
 
 Existing private GitHub export API endpoints remain available to configured installations, separately from this workflow.
 

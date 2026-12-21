@@ -212,7 +212,20 @@ class Desk(unittest.TestCase):
             self.assertIn("Change this", body)
             self.assertNotIn("@agent", body)
             self.assertNotIn("<img>", body)
+            # Legacy exports survive later edits. Upgrade only a matching report.
+            with sqlite3.connect(self.app.state.database) as db:
+                db.execute("DELETE FROM review_submissions")
+            create(self.folder, settings=SETTINGS)
+            self.assertEqual(self.client.get("/desk/builds/1").json()["submitted"], "pull")
+            self.post("/desk/features/1/comments", dict(message="Late change"), 409)
+            self.post("/desk/builds/1/reopen", dict(revision=revision))
+            create(self.folder, settings=SETTINGS)
+            self.assertIsNone(self.client.get("/desk/builds/1").json()["submitted"])
             self.post("/desk/features/1/comments", dict(message="Additional note"))
+            with sqlite3.connect(self.app.state.database) as db:
+                db.execute("DELETE FROM review_submissions")
+            create(self.folder, settings=SETTINGS)
+            self.assertIsNone(self.client.get("/desk/builds/1").json()["submitted"])
             self.post(submit, {}, 409)
             self.assertEqual(c.post.call_count, 1)
 

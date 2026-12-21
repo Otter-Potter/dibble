@@ -94,6 +94,10 @@ class Deployment(unittest.TestCase):
         self.api.post.side_effect = ready
         self.assertEqual(self.post(PATH, body)["sha"], MERGED)
         self.post(PATH, body, 409)
+        self.assertTrue(self.client.get("/desk/projects").json()["projects"][0]["builds"][0]["merged"])
+        self.assertTrue(self.client.get("/desk/builds/1").json()["merged"])
+        self.post("/desk/features/1/decision", dict(status="pending", revision=SHA), 409)
+        self.post("/desk/builds/1/reopen", dict(revision=SHA), 409)
         self.api.put.assert_called_once_with("/repos/example/north/pulls/8/merge",
                                              json={"sha": SHA, "merge_method": "merge"})
         self.assertEqual(self.client.get(PATH).json()["state"], "waiting")

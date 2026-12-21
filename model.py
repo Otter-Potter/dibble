@@ -250,11 +250,13 @@ def build_info(db, bid):
     return b
 
 
-def summaries(db, project):
-    q = """SELECT b.id,b.revision,b.title,b.version,b.project,b.created,b.released,b.archived,f.id feature,
+def summaries(db, project, *, reviewer=False):
+    # Receipt and merge state are for the reviewer. Agents only see their own receipts.
+    state = "b.submitted,b.merged," if reviewer else ""
+    q = f"""SELECT b.id,b.revision,b.title,b.version,b.project,b.created,b.released,b.archived,{state}f.id feature,
             (SELECT status FROM decisions WHERE feature=f.id ORDER BY id DESC LIMIT 1) status,
             (SELECT count(*) FROM comments WHERE feature=f.id AND resolved IS NULL) open
-            FROM builds b JOIN features f ON f.build=b.id WHERE b.project=? ORDER BY b.id DESC,f.id"""
+            FROM reviewer_builds b JOIN features f ON f.build=b.id WHERE b.project=? ORDER BY b.id DESC,f.id"""
     builds = {}
     for item in rows(db, q, project):
         status, opened = item.pop("status") or "pending", item.pop("open")
@@ -266,6 +268,9 @@ def summaries(db, project):
         states = b.pop("states")
         b["total"] = len(states)
         b["approved"] = sum(f["status"] == "approved" for f in states)
+        if reviewer:
+            b["merged"] = bool(b["merged"])
+            b["undecided"] = sum(f["status"] == "pending" for f in states)
         b["status"] = (
             "archive" if b["archived"] else "released" if b["released"] else build_status(states)
         )

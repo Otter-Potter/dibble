@@ -44,6 +44,25 @@ class Browser(unittest.TestCase):
             page.close()
         self.assertFalse(self.errors)
 
+    def test_merge_only_clears_queue_after_confirmation(self):
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
+        for fid in (1, 2):
+            self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
+                           json={"status": "approved", "revision": "e"*40}).raise_for_status()
+        p = self.page(1440)
+        info = dict(repo="example/demo", number=1, snapshot="s", sha="a"*40, revision="e"*40, workflow="check.yml")
+        p.route("**/desk/builds/1/deployment", lambda route: route.fulfill(json=info))
+        p.get_by_role("button", name="Approve & deploy").click()
+        p.locator("#confirm-merge").wait_for()
+        self.assertEqual(p.locator("#side .queue-count").all_text_contents(), ["1", "1"])
+        p.locator("#confirm-merge").click()
+        p.get_by_text("Merged PR #1 into main").wait_for()
+        self.assertEqual(p.locator("#side .queue-count").count(), 0)
+        self.assertTrue(p.get_by_role("button", name="Deployment status").is_visible())
+        self.assertEqual(p.locator("[data-do=decide]").count(), 0)
+        self.assertFalse(self.errors)
+
     def setUp(self):
         env = {
             "REVIEW_URL": URL,
@@ -303,6 +322,8 @@ class Browser(unittest.TestCase):
             menu.get_by_text("Second Project").click()
             page.wait_for_url("**/?project=second")
             if width == 1440:
+                self.assertEqual(page.get_by_role("link", name="All projects").locator(".count").inner_text(), "1")
+                self.assertFalse(page.locator("[data-do=inbox] .count").is_visible())
                 page.get_by_role("button", name="Dark mode").click()
             button = page.locator(".signin").get_by_role("button", name="New review")
             text = button.evaluate("el => getComputedStyle(el).color")
@@ -353,6 +374,7 @@ class Browser(unittest.TestCase):
         self.assertEqual(p.locator("#panel a.choice").count(), 2)
         p.locator('#panel a[href="?build=1"]').click()
         p.locator("#paper img").wait_for()
+        self.assertEqual(p.get_by_role("link", name="All projects").locator(".count").inner_text(), "2")
         self.assertEqual(queue.locator(".count").inner_text(), "1")
         queue.click()
         self.assertEqual(p.locator("#panel a.choice").count(), 1)
@@ -473,6 +495,8 @@ class Browser(unittest.TestCase):
         self.assertTrue(share.is_disabled())
         decide("changes")
         self.assertTrue(share.is_disabled())
+        queue = p.locator("#side [data-do=inbox]")
+        self.assertEqual(queue.locator(".count").inner_text(), "1")
         p.locator("[data-do=next]").click()
         decide("changes")
         self.assertTrue(share.is_enabled())
@@ -486,6 +510,10 @@ class Browser(unittest.TestCase):
         share.click()
         p.get_by_text("No agent is connected to this project yet.").wait_for()
         p.keyboard.press("Escape")
+        self.assertEqual(queue.locator(".count").inner_text(), "1")
+        queue.click()
+        self.assertEqual(p.locator("#panel a.choice").count(), 1)
+        p.keyboard.press("Escape")
         p.set_viewport_size({"width": 390, "height": 844})
         p.locator(".mobileDock [data-do=decide]").tap()
         p.locator("#panel [data-value=pending]").tap()
@@ -494,7 +522,7 @@ class Browser(unittest.TestCase):
         self.assertTrue(share.is_disabled())
         self.assertFalse(self.errors)
 
-    def test_share_to_connected_agent(self):
+    def prepare_agent_review(self):
         with sqlite3.connect(self.http.app.state.database) as db:
             db.execute("INSERT INTO agent_clients VALUES ('demo','{}',?)", (now(),))
             db.execute("""INSERT INTO agent_connections
@@ -504,6 +532,9 @@ class Browser(unittest.TestCase):
         for fid in (1, 2):
             self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
                            json={"status": "changes", "message": "Check spacing", "revision": "e"*40}).raise_for_status()
+
+    def test_share_to_connected_agent(self):
+        self.prepare_agent_review()
         p = self.page(1440)
         rail = p.locator("#rail")
         panel = p.locator("#panel")
@@ -540,6 +571,53 @@ class Browser(unittest.TestCase):
         self.assertNotIn("GitHub", p.locator("#panel").inner_text())
         self.assertNotIn("Copy", p.locator("#panel").inner_text())
         self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
+        self.assertFalse(self.errors)
+
+    def test_submitted_review_queue_and_history(self):
+        self.prepare_agent_review()
+        p = self.page(390)
+        panel = p.locator("#panel")
+        share = p.get_by_role("button", name="Share review", exact=True)
+        share.tap()
+        panel.get_by_role("button", name="Share with Codex").tap()
+        panel.locator(".receipt").wait_for()
+        p.keyboard.press("Escape")
+        self.assertTrue(p.locator(".mobileDock [data-do=buildInfo]").is_visible())
+        p.locator("header [data-do=drawer]").tap()
+        all_projects = p.get_by_role("link", name="All projects")
+        queue = p.locator("[data-do=inbox]")
+        self.assertFalse(all_projects.locator(".count").is_visible())
+        self.assertFalse(queue.locator(".count").is_visible())
+        queue.tap()
+        panel.get_by_text("No reviews waiting.").wait_for()
+        p.keyboard.press("Escape")
+        p.set_viewport_size({"width": 1440, "height": 844})
+        p.locator("#side [data-do=history]").click()
+        panel.locator('a[href="?build=1"]').click()
+        p.locator("#paper img").wait_for()
+        rail = p.locator("#rail")
+        self.assertIn("Check spacing", rail.locator(".decision").inner_text())
+        self.assertEqual(rail.locator("[data-do=decide]:enabled").count(), 0)
+        self.assertEqual(share.and_(p.locator(":enabled")).count(), 0)
+        p.get_by_role("button", name="View sharing receipt").click()
+        panel.locator(".receipt").wait_for()
+        self.assertEqual(panel.locator("[data-do=shareAgent]").count(), 0)
+        p.keyboard.press("Escape")
+        all_projects.click()
+        p.locator(".dashboard").wait_for()
+        self.assertFalse(queue.locator(".count").is_visible())
+        queue.click()
+        panel.get_by_text("No reviews waiting.").wait_for()
+        p.keyboard.press("Escape")
+        p.locator(".project-open").click()
+        p.get_by_role("button", name="Decision history").click()
+        panel.get_by_role("button", name="Reopen review").click()
+        panel.locator("#fields button[type=submit]").click()
+        rail.locator("[data-value=approved]").wait_for()
+        self.assertEqual(queue.locator(".count").inner_text(), "1")
+        self.assertEqual(all_projects.locator(".count").inner_text(), "1")
+        self.assertTrue(share.is_enabled())
+        self.assertIn("Check spacing", rail.locator(".decision").inner_text())
         self.assertFalse(self.errors)
 
     def test_mobile_rectangle(self):

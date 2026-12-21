@@ -1651,7 +1651,7 @@ body.sign {
   display: none;
 }
 
-[data-do="inbox"] .count {
+.queue-count {
   color: white;
   background: #b44408;
   padding: 2px 7px;
@@ -1830,7 +1830,7 @@ body.sign {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.project-card:has(.badge.pending) .card-action {
+.project-card.actionable .card-action {
   align-self: flex-start;
   padding: 9px 14px;
   border-radius: 9px;
