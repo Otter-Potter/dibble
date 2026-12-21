@@ -431,6 +431,9 @@ class Browser(unittest.TestCase):
         available = work.bounding_box()["width"]
         collapse = p.get_by_role("button", name="Collapse sidebar")
         expand = p.get_by_role("button", name="Expand sidebar")
+        brand = side.locator(".brand")
+        brand_x = brand.bounding_box()["x"]
+        toggle_x = collapse.bounding_box()["x"]
         queue = side.get_by_role("button", name="Review queue")
         feature = side.get_by_role("button", name="A second feature")
         feature_label = side.get_by_text("A second feature", exact=True)
@@ -450,6 +453,8 @@ class Browser(unittest.TestCase):
         p.mouse.move(900, 200)
         wait_for_width(False)
         compact = side.bounding_box()["width"]
+        toggle = expand.bounding_box()
+        self.assertAlmostEqual(toggle["x"] + toggle["width"] / 2, compact / 2, delta=1)
         folded_work = work.bounding_box()
         self.assertGreater(folded_work["width"], available)
         self.assertTrue(side.evaluate("el => el.scrollWidth <= el.clientWidth"))
@@ -459,8 +464,16 @@ class Browser(unittest.TestCase):
         self.assertTrue(feature.locator("svg").is_visible())
         self.assertFalse(feature_label.evaluate(readable))
 
+        # Approaching the folded toggle directly must not slide the logo under the pointer.
+        p.mouse.move(compact / 2, toggle["y"] + toggle["height"] / 2)
+        wait_for_width(False)
+        expand.click()
+        self.assertTrue(collapse.is_visible())
+        collapse.click()
         p.mouse.move(24, 200)
         wait_for_width(True)
+        self.assertEqual(brand.bounding_box()["x"], brand_x)
+        self.assertEqual(expand.bounding_box()["x"], toggle_x)
         self.assertEqual(work.bounding_box(), folded_work)
         self.assertTrue(feature_label.evaluate(readable))
         self.assertIn(feature_label.evaluate("el => getComputedStyle(el).textAlign"), ("left", "start"))
@@ -486,6 +499,7 @@ class Browser(unittest.TestCase):
         self.assertEqual(side.bounding_box()["width"], compact)
         p.keyboard.press("Tab")
         wait_for_width(True)
+        self.assertEqual(expand.bounding_box()["x"], toggle_x)
         self.assertTrue(side.evaluate("el => el.contains(document.activeElement)"))
         self.assertEqual(work.bounding_box(), folded_work)
         p.set_viewport_size({"width": 1040, "height": 844})

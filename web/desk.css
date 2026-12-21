@@ -1237,18 +1237,15 @@ body.sign {
     --visible: var(--side);
     box-shadow: 6px 0 18px #0002;
   }
-  #side.compact .logoRow {
+  #side.compact :is(.logoRow, .brand) {
     overflow: clip;
-    padding-inline: 10px;
-    justify-content: flex-start;
   }
-  #side.compact .sidebar-toggle {
-    order: -1;
+  #side.compact :is(.brand img, .sidebar-toggle) {
     flex: none;
-    width: 47px;
   }
-  #side.compact .brand {
-    flex: none;
+  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) .logoRow {
+    padding-inline: 15px;
+    gap: 0;
   }
   #side.compact :is(.sideBody, footer) {
     padding: 8px 10px;

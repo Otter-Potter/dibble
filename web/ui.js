@@ -113,14 +113,22 @@ actions.theme = (button) => {
   button.outerHTML = themeButton(!!button.closest(".dashboard"));
   $('[data-do="theme"]').focus();
 };
-function show(title, html, placement = "sidebar") {
-  const trigger = document.activeElement;
-  // Uncover the new panel as soon as a pointer selects a sidebar action.
+function holdSidebarClosed(trigger) {
   const side = trigger.closest("#side.compact:hover");
   if (side && !touch.matches) {
     side.classList.add("folded");
     trigger.addEventListener("pointerleave", () => side.classList.remove("folded"), {once: true});
   }
+}
+// Keep the folded toggle under the pointer when approached directly.
+document.addEventListener("pointerover", (event) => {
+  const row = event.target.closest("#side.compact .logoRow");
+  if (row && !row.parentElement.contains(event.relatedTarget)) holdSidebarClosed(row);
+});
+function show(title, html, placement = "sidebar") {
+  const trigger = document.activeElement;
+  // Uncover the new panel as soon as a pointer selects a sidebar action.
+  holdSidebarClosed(trigger);
   if (!panel.contains(trigger)) {
     panelTrigger?.removeAttribute("aria-expanded");
     panelTrigger = trigger.closest("button");
@@ -209,6 +217,7 @@ function sidebarToggle() {
 actions.toggleSidebar = (button) => {
   compactSidebar = !compactSidebar;
   $("#side").classList.toggle("compact", compactSidebar);
+  $("#side").classList.remove("folded");
   button.outerHTML = sidebarToggle();
   $(".sidebar-toggle").focus({ preventScroll: true });
   try {
