@@ -16,25 +16,121 @@ function reviewAction(ready) {
     label, ready ? "" : 'disabled aria-description="Record a decision for every feature to share this review."');
 }
 
+function publishingOptions(choices, current) {
+  const labels = choices.map(({name, workflow}) => {
+    const short = name.replace(/^(publish|deploy|release) (the )?/i, "")
+      .replace(/ (checks and publishing|build and deploy)$/i, "").trim();
+    return short ? short[0].toUpperCase() + short.slice(1) : workflow;
+  });
+  return choices.map(({name, workflow}, i) => {
+    // Keep similarly named destinations distinguishable without requiring file names.
+    const text = labels[i];
+    const duplicate = labels.indexOf(text) !== labels.lastIndexOf(text);
+    const title = duplicate ? `${name} (${workflow})` : text;
+    const glyph = /docs|documentation/i.test(text) ? "book-open" : /website/i.test(text) ? "monitor" : "rocket";
+    return `<label class="publish-option">
+      <input type="radio" name="workflow" value="${attr(workflow)}" required ${workflow === current ? "checked" : ""}>
+      ${icon(glyph)}<span>${attr(title)}</span>
+    </label>`;
+  }).join("");
+}
+
 actions.deploymentSettings = () => {
   const {slug, name, repo, deployWorkflow} = project;
+  const path = "projects/" + slug + "/deployment";
   const blocked = !repo || !catalog.deployConfigured;
+  const help = !repo ? "Connect this project to GitHub first."
+    : "Ask your administrator to connect Dibble to GitHub, then refresh this page.";
   form("Project settings", `
     <div class="recipient deployment">
       <div class="row">${icon("rocket")}<strong>${attr(name)}</strong></div>
       <small>${attr(repo || "No GitHub repository linked")}</small>
       <label><input type="checkbox" name="enabled" ${deployWorkflow ? "checked" : ""}
         ${blocked && !deployWorkflow ? "disabled" : ""}>Approve &amp; deploy</label>
-      <p>After every feature is approved, a reviewer can merge the exact commit into <strong>main</strong>. GitHub Actions handles deployment.</p>
-      ${blocked ? "<p>Link a repository and configure the deployment GitHub App on the server to enable this option.</p>" : ""}
+      <p>After approving every feature, you can choose to publish the update. Saving these settings won’t publish anything.</p>
+      ${blocked ? `<p>${help}</p>` : ""}
     </div>
-    ${entry("GitHub Actions workflow", "workflow", "check.yml",
-      'value="' + attr(deployWorkflow || "check.yml") + '" required pattern="[a-zA-Z0-9_\\-][a-zA-Z0-9_.\\-]{0,100}\\.ya?ml"')}
-    <small>Use the workflow filename that tests the PR and deploys on push to main.</small>`,
-    "Save settings", async data => {
-      await api("projects/" + slug + "/deployment", {enabled: !!data.enabled, workflow: data.workflow}, "PUT");
-      location.reload();
-    });
+    <div class="workflow-setup" aria-live="polite">
+      ${deployWorkflow ? `<div class="row saved-workflow"><strong>${icon("circle-check")} ${attr(deployWorkflow)}</strong>
+        <button type="button" class="plain">Change workflow</button></div>`
+        : `<div class="row">${icon("git-branch")}<strong>Automatic setup</strong></div>
+           <p>Dibble will check how your project goes live when you save.</p>`}
+    </div>`, "Save settings", save);
+  const fields = $("#fields");
+  const toggle = fields.elements.enabled;
+  const submit = $("[type=submit]", fields);
+  const setup = $(".workflow-setup", fields);
+  const error = $(".error", fields);
+  const change = $("button", setup);
+  let retryChange = false;
+  if (!blocked) error.insertAdjacentHTML("afterend", `
+    <div class="workflow-help">
+      <a class="btn outline" href="https://github.com/settings/installations" target="_blank" rel="noopener noreferrer">
+        ${icon("lock")}Allow access on GitHub${icon("external-link", 15)}</a>
+      <a class="btn outline" href="https://github.com/${attr(repo)}/actions" target="_blank" rel="noopener noreferrer">
+        ${icon("git-branch")}Open GitHub Actions${icon("external-link", 15)}</a>
+    </div>`);
+
+  function update(busy = false) {
+    toggle.disabled = busy || (blocked && !deployWorkflow);
+    setup.hidden = blocked || !toggle.checked;
+    if (change) change.disabled = busy;
+    for (const option of $$("input", setup)) option.disabled = busy || setup.hidden;
+    submit.disabled = busy || (blocked && (!deployWorkflow || toggle.checked));
+    submit.textContent = busy ? "Checking GitHub…" : error.textContent ? "Try again" : "Save settings";
+  }
+  toggle.onchange = () => {
+    retryChange = false;
+    error.textContent = "";
+    update();
+  };
+  update();
+
+  function choose(choices, message) {
+    const unsure = choices.every(c => c.suggested === false);
+    setup.innerHTML = `<fieldset class="publish-options">
+      <legend>${unsure ? "How does this project go live?" : "What are you publishing?"}</legend>
+      <p>${unsure ? attr(message) : "Choose what you want Dibble to track after approval."}</p>
+      ${publishingOptions(choices, deployWorkflow)}
+    </fieldset>`;
+    ($("input:checked", setup) || $("input", setup)).focus();
+  }
+  async function loadChoices() {
+    retryChange = false;
+    error.textContent = "";
+    update(true);
+    try {
+      const {choices} = await api(path + "/workflows");
+      choose(choices, "Only select this option if it publishes your project.");
+    } catch (err) {
+      retryChange = true;
+      error.textContent = err.message;
+    } finally {
+      update();
+    }
+  }
+  if (change) change.onclick = loadChoices;
+  async function save(data) {
+    if (retryChange) return loadChoices();
+    const enabled = !!data.enabled;
+    const workflow = data.workflow || deployWorkflow;
+    error.textContent = "";
+    update(true);
+    try {
+      const result = await api(path, enabled && workflow ? {enabled, workflow} : {enabled}, "PUT");
+      if (project?.slug === slug) {
+        project.deployWorkflow = result.workflow || null;
+        if (build) $("header").outerHTML = header();
+      }
+      if (fields.isConnected) actions.close();
+      notify(enabled ? "Approve & deploy enabled with " + result.workflow : "Approve & deploy disabled");
+    } catch (err) {
+      if (err.choices?.length) choose(err.choices, err.message);
+      else error.textContent = err.message;
+    } finally {
+      update();
+    }
+  }
 };
 
 const deliveryLabels = {

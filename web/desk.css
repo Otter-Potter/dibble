@@ -1994,3 +1994,50 @@ body.sign {
 .deployment label { display: flex; align-items: center; gap: 8px; }
 .deployment input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--good); }
 .deployment a { color: var(--ink); font-weight: 600; text-decoration: underline; }
+.workflow-setup { margin-top: 20px; font-size: 13px; }
+.workflow-setup .row, .workflow-setup strong {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.workflow-setup .row { flex-wrap: wrap; }
+.workflow-setup svg { color: var(--accent); flex: none; }
+.saved-workflow svg { color: var(--good); }
+.saved-workflow button { margin-left: auto; padding-inline: 5px; }
+.workflow-setup p { color: var(--muted); }
+#panel .publish-options { border: 0; padding: 0; }
+.publish-options legend { font-size: 14px; font-weight: 650; padding: 0; }
+.publish-option, .workflow-help .btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 45px;
+  padding: 10px 12px;
+  border: 1px solid var(--stroke);
+  border-radius: 9px;
+  background: var(--sidebar);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.publish-option { margin: 8px 0 0; }
+.publish-option input {
+  order: 1;
+  flex: none;
+  margin: 0 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  accent-color: var(--good);
+}
+.publish-option:hover, .workflow-help .btn:hover { background: var(--hover); border-color: var(--accent); }
+.publish-option:has(:checked) { border-color: var(--good); background: var(--positive); }
+.publish-option:has(:checked) svg { color: var(--good); }
+.workflow-help { display: grid; gap: 8px; }
+.workflow-help .btn { justify-content: start; }
+.workflow-help .btn:first-child { background: var(--dim); color: var(--selected); border-color: var(--accent); }
+.workflow-help .btn:first-child:hover { background: var(--hover); }
+.workflow-help svg:first-child { color: var(--accent); }
+.workflow-help svg:last-child { margin-left: auto; }
+.error:empty + .workflow-help { display: none; }
