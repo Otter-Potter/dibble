@@ -10,6 +10,7 @@ SETTINGS = "/desk/projects/north/deployment"
 PATH = "/desk/builds/1/deployment"
 SHA = "c" * 40
 MERGED = "e" * 40
+WORKFLOW = b"on: [pull_request, push]\njobs:\n  deploy:\n    needs: test\n"
 
 
 def response(data):
@@ -27,15 +28,99 @@ class Deployment(unittest.TestCase):
                        head=dict(sha=SHA, repo=self.repo), base=dict(ref="main", repo=self.repo, sha="a"*40),
                        mergeable=True, mergeable_state="clean")
         self.run = dict(id=1, head_sha=SHA, event="pull_request", conclusion="success")
+        self.files = {"check.yml": WORKFLOW}
         self.data = {
-            "north": self.repo, "main": {}, "check.yml": {"state": "active"},
+            "north": self.repo, "main": {"commit": {"sha": MERGED}},
             "pulls": [self.pr], "8": self.pr, "runs": dict(total_count=1, workflow_runs=[self.run]),
             "jobs": {"jobs": [{"name": "test", "conclusion": "success"}]},
             "check-runs": dict(total_count=1, check_runs=[{"conclusion": "success"}]),
             "status": dict(total_count=0),
         }
-        self.api.get.side_effect = lambda path, **kwargs: response(self.data[path.split("/")[-1]])
+        self.api.get.side_effect = self.github_get
         self.api.put.return_value = response(dict(merged=True, sha=MERGED))
+
+    def github_get(self, path, **kwargs):
+        if path.endswith("/actions/workflows"):
+            records = [dict(name=name.split(".")[0], path=".github/workflows/" + name, state="active")
+                       for name in self.files]
+            # GitHub may still list workflows that only exist on other branches.
+            records.append(dict(name="Old preview", path=".github/workflows/preview.yml", state="active"))
+            return response(dict(workflows=records, total_count=len(records)))
+        if "/contents/" in path:
+            self.assertEqual(kwargs["params"], {"ref": MERGED})
+            if path.endswith("/.github/workflows"):
+                return response([dict(path=".github/workflows/" + name, type="file") for name in self.files])
+            self.assertEqual(kwargs["headers"]["Accept"], "application/vnd.github.raw+json")
+            return httpx.Response(200, content=self.files[path.split("/")[-1]],
+                                  request=httpx.Request("GET", "https://api.github.com"))
+        return response(self.data[path.split("/")[-1]])
+
+    def saved(self):
+        return self.client.get("/desk/projects").json()["projects"][0]["deployWorkflow"]
+
+    def test_auto_setup_from_main_and_offline_disable(self):
+        self.files = {
+            "website.yml": b"on:\n  pull_request:\n  push:\n    branches: [main, staging]\njobs:\n  coolify: {}",
+            "native.yml": b"on: workflow_dispatch\njobs:\n  publish: {}",
+            "staging.yml": b"on:\n  pull_request:\n  push:\n    branches: [staging]\njobs:\n  deploy: {}",
+        }
+        result = self.client.put(SETTINGS, json={"enabled": True}).raise_for_status().json()
+        self.assertEqual(result["workflow"], "website.yml")
+        self.assertEqual(self.saved(), "website.yml")
+        self.api.post.assert_not_called()
+        self.api.put.assert_not_called()
+        self.api.get.reset_mock()
+        self.client.put(SETTINGS, json={"enabled": False}).raise_for_status()
+        self.api.get.assert_not_called()
+        self.assertIsNone(self.saved())
+
+    def test_ambiguous_workflows_require_a_valid_choice(self):
+        self.files["docs.yaml"] = WORKFLOW
+        result = self.client.put(SETTINGS, json={"enabled": True})
+        self.assertEqual(result.status_code, 409)
+        self.assertIsNone(self.saved())
+        choices = result.json()["choices"]
+        self.assertEqual([c["workflow"] for c in choices], ["check.yml", "docs.yaml"])
+        self.assertEqual(self.client.get(SETTINGS + "/workflows").json()["choices"], choices)
+        self.client.put(SETTINGS, json={"enabled": True, "workflow": "docs.yaml"}).raise_for_status()
+        del self.files["check.yml"]
+        for filename, status in [("check.yml", 409), ("preview.yml", 409), ("../docs.yaml", 422)]:
+            resp = self.client.put(SETTINGS, json={"enabled": True, "workflow": filename})
+            self.assertEqual(resp.status_code, status)
+            self.assertEqual(self.saved(), "docs.yaml")
+
+    def test_no_silent_selection_for_checks_or_incompatible_events(self):
+        self.files = {"ci.yaml": b"on: [push, pull_request]\njobs:\n  test: {}"}
+        result = self.client.put(SETTINGS, json={"enabled": True})
+        self.assertEqual(result.status_code, 409)
+        self.assertEqual(result.json()["choices"][0]["workflow"], "ci.yaml")
+        self.assertIsNone(self.saved())
+        for events in ["[pull_request]", "[push]", "{push: {tags: ['v*']}, pull_request: {}}",
+                       "{push: {}, pull_request: {branches-ignore: [main]}}",
+                       "{push: {branches: ['*', '!main']}, pull_request: {}}",
+                       "{push: {}, pull_request: {types: [closed]}}", "bad: ["]:
+            with self.subTest(events=events):
+                self.files["ci.yaml"] = f"on: {events}\njobs:\n  deploy: {{}}".encode()
+                res = self.client.put(SETTINGS, json={"enabled": True, "workflow": "ci.yaml"})
+                self.assertEqual(res.status_code, 409)
+                self.assertIn("pushes to main", res.json()["detail"])
+                self.assertIsNone(self.saved())
+
+    def test_disabled_workflow_and_merge_rules(self):
+        self.repo["allow_merge_commit"] = False
+        res = self.client.put(SETTINGS, json={"enabled": True})
+        self.assertIn("Allow merge commits", res.json()["detail"])
+        self.repo["allow_merge_commit"] = True
+        def disabled(path, **kwargs):
+            if path.endswith("/actions/workflows"):
+                return response(dict(total_count=1, workflows=[
+                    dict(name="Deploy", state="disabled_manually", path=".github/workflows/check.yml")]))
+            return self.github_get(path, **kwargs)
+        self.api.get.side_effect = disabled
+        res = self.client.put(SETTINGS, json={"enabled": True})
+        self.assertEqual(res.status_code, 409)
+        self.assertIn("Enable a workflow", res.json()["detail"])
+        self.assertIsNone(self.saved())
 
     def enable(self):
         self.client.put(SETTINGS, json={"enabled": True}).raise_for_status()
@@ -47,6 +132,7 @@ class Deployment(unittest.TestCase):
     def test_opt_in_and_owner_only(self):
         self.assertEqual(self.client.get(PATH).status_code, 409)
         headers = {"Authorization": "Bearer " + PUBLISHER}
+        self.assertEqual(self.client.get(SETTINGS + "/workflows", headers=headers).status_code, 403)
         self.assertEqual(self.client.put(SETTINGS, headers=headers, json={"enabled": True}).status_code, 403)
         self.assertEqual(self.client.get(PATH, headers=headers).status_code, 403)
         body = self.enable()
@@ -107,6 +193,18 @@ class Deployment(unittest.TestCase):
 
 
 class Credentials(unittest.TestCase):
+    def test_missing_installation_shows_the_next_step(self):
+        from deployment import github
+        from fastapi import HTTPException
+        with patch("deployment.jwt.encode", return_value="signed"), patch("deployment.httpx.Client") as factory:
+            api = factory.return_value.__enter__.return_value
+            api.get.return_value = httpx.Response(404)
+            with self.assertRaises(HTTPException) as error:
+                with github({"DEPLOY_APP_ID": "12", "DEPLOY_APP_PRIVATE_KEY": "fake"}, PROJ["repo"], setup=True):
+                    self.fail("No token should be issued")
+            self.assertIn("access to " + PROJ["repo"], error.exception.detail)
+            api.post.assert_not_called()
+
     def test_app_token_scope(self):
         from deployment import github
         with patch("deployment.jwt.encode", return_value="signed") as encode, patch("deployment.httpx.Client") as factory:

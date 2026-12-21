@@ -83,7 +83,11 @@ async function api(path, body, method) {
     throw Error("Please sign in again.");
   }
   const data = await res.json().catch(() => ({ detail: "The server did not respond. Please try again." }));
-  if (!res.ok) throw Error(data.detail || "Could not save. Please try again.");
+  if (!res.ok) {
+    const error = Error(data.detail || "Could not save. Please try again.");
+    error.choices = data.choices;
+    throw error;
+  }
   return data;
 }
 function themeButton(compact = false) {

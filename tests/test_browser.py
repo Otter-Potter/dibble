@@ -24,6 +24,84 @@ URL = "https://review.example"
 
 @unittest.skipUnless(sync_playwright, "Requires Playwright and Chromium")
 class Browser(unittest.TestCase):
+    def test_automatic_deployment_settings(self):
+        with patch("deployment.configured", return_value=True):
+            p = self.page(1440)
+        requests = []
+
+        def save(route):
+            body = route.request.post_data_json
+            requests.append((route.request.method, body))
+            result = {"enabled": body["enabled"]}
+            if body["enabled"]:
+                result.update(workflow="website.yml", name="Website checks and publishing")
+            route.fulfill(json=result)
+
+        path = "**/desk/projects/demo/deployment"
+        p.route(path, save)
+        p.route(path + "/workflows", lambda route: route.fulfill(json={"choices": [
+            {"name": "Publish", "workflow": "website.yml"},
+            {"name": "Publish documentation", "workflow": "docs.yml"},
+        ]}))
+        settings = p.get_by_role("button", name="Project settings")
+        submit = p.get_by_role("button", name="Save settings")
+        enabled = p.locator("[name=enabled]")
+        settings.click()
+        enabled.check()
+        self.assertEqual(p.locator("input[name=workflow]").count(), 0)
+        submit.click()
+        p.locator("#panel").wait_for(state="hidden")
+        self.assertIn("website.yml", p.locator("#notice.show").inner_text())
+        self.assertEqual(requests, [("PUT", {"enabled": True})])
+        settings.click()
+        self.assertTrue(enabled.is_checked())
+        with p.expect_request(path + "/workflows") as lookup:
+            p.get_by_role("button", name="Change workflow").click()
+        self.assertEqual(lookup.value.method, "GET")
+        self.assertIn("Publish documentation", p.locator("select[name=workflow]").text_content())
+        enabled.uncheck()
+        submit.click()
+        p.locator("#panel").wait_for(state="hidden")
+        self.assertEqual(requests, [("PUT", {"enabled": True}), ("PUT", {"enabled": False})])
+        self.assertFalse(self.errors)
+
+    def test_deployment_setup_retry_and_choice_on_phone(self):
+        with patch("deployment.configured", return_value=True):
+            p = self.page(390)
+        requests = []
+        problem = "Give the deployment GitHub App access to example/demo."
+        choices = [{"name": "Publish", "workflow": "website.yml"},
+                   {"name": "Publish <docs>", "workflow": "docs.yml"}]
+
+        def save(route):
+            requests.append(route.request.post_data_json)
+            if len(requests) == 1:
+                route.fulfill(status=502, json={"detail": problem})
+            elif len(requests) == 2:
+                route.fulfill(status=409, json={
+                    "detail": "Choose the workflow that deploys to main.", "choices": choices})
+            else:
+                route.fulfill(json={"enabled": True, **choices[0]})
+
+        p.route("**/desk/projects/demo/deployment", save)
+        p.locator("header [data-do=drawer]").click()
+        p.get_by_role("button", name="Project settings").click()
+        p.locator("[name=enabled]").check()
+        submit = p.get_by_role("button", name="Save settings")
+        submit.click()
+        p.get_by_text(problem).wait_for()
+        submit.click()
+        picker = p.locator("select[name=workflow]")
+        self.assertIn("Publish <docs>", picker.text_content())
+        self.assertEqual(picker.input_value(), "")
+        self.assertTrue(p.locator("#panel").evaluate("el => el.scrollWidth <= el.clientWidth"))
+        picker.select_option("website.yml")
+        self.assertEqual(requests, [{"enabled": True}, {"enabled": True}])
+        submit.click()
+        p.locator("#panel").wait_for(state="hidden")
+        self.assertEqual(requests[2:], [{"enabled": True, "workflow": "website.yml"}])
+        self.assertFalse(self.errors)
+
     def test_deployment_panel(self):
         with sqlite3.connect(self.http.app.state.database) as db:
             db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
