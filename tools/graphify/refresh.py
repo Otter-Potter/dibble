@@ -124,8 +124,9 @@ def main():
         query = [python, "-I", "-m", "graphify", "query", args.topic, "--depth", "1"]
         for seed in TOPICS.get(args.topic, "").split():
             query.extend(["--seed", seed])
-        subprocess.run(query, cwd=root, env=env, check=True)
+        # Preserve Graphify’s ambiguity and no-match hints and exit codes.
+        return subprocess.run(query, cwd=root, env=env).returncode
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
