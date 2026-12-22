@@ -465,15 +465,15 @@ class Browser(unittest.TestCase):
 
         def wait_for_width(wide):
             p.wait_for_function("""([wide, normal]) => {
-                const side = document.querySelector("#side");
-                if (!side || side.getAnimations().length) return false;
-                const width = side.getBoundingClientRect().width;
+                const menu = document.querySelector("#side.compact .sideMenu") || document.querySelector("#side");
+                if (!menu || menu.getAnimations().length) return false;
+                const width = menu.getBoundingClientRect().width;
                 return wide ? width >= normal * 0.95 : width >= 48 && width <= 80;
             }""", arg=[wide, width])
 
-        # Check the click itself, before the browser can send another pointerover.
+        # Check the menu width on the click itself, before any further pointer events.
         side.evaluate("""el => window.addEventListener("click", () => {
-            window.widthOnCollapse = el.getBoundingClientRect().width;
+            window.widthOnCollapse = el.querySelector(".sideMenu").getBoundingClientRect().width;
         }, {once: true})""")
         collapse.click()
         self.assertEqual(expand.get_attribute("aria-expanded"), "false")
@@ -492,20 +492,32 @@ class Browser(unittest.TestCase):
         self.assertFalse(feature_label.evaluate(readable))
 
         # Approaching the folded toggle directly must not slide the logo under the pointer.
-        p.mouse.move(compact / 2, toggle["y"] + toggle["height"] / 2)
+        centre = (compact / 2, toggle["y"] + toggle["height"] / 2)
+        p.mouse.move(*centre)
         wait_for_width(False)
-        expand.click()
+        p.mouse.click(*centre)
         self.assertTrue(collapse.is_visible())
+        self.assertEqual(brand.bounding_box()["x"], brand_x)
+        self.assertEqual(collapse.bounding_box()["x"], toggle_x)
         collapse.click()
         wait_for_width(False)
-        # Returning to the icon strip should still reveal the labels.
+        # Hovering the menu reveals its labels without moving the header.
         p.mouse.move(24, 200)
         wait_for_width(True)
-        self.assertEqual(brand.bounding_box()["x"], brand_x)
-        self.assertEqual(expand.bounding_box()["x"], toggle_x)
+        self.assertEqual(expand.bounding_box(), toggle)
+        self.assertFalse(brand.is_visible())
         self.assertEqual(work.bounding_box(), folded_work)
         self.assertTrue(feature_label.evaluate(readable))
         self.assertIn(feature_label.evaluate("el => getComputedStyle(el).textAlign"), ("left", "start"))
+        # Click the same coordinates from below so the test can't follow a moving button.
+        p.mouse.move(*centre, steps=8)
+        wait_for_width(False)
+        self.assertEqual(expand.bounding_box(), toggle)
+        p.mouse.click(*centre)
+        self.assertTrue(collapse.is_visible())
+        collapse.click()
+        p.mouse.move(24, 200)
+        wait_for_width(True)
         queue.click()
         panel = p.locator("#panel")
         panel.wait_for()
@@ -527,8 +539,12 @@ class Browser(unittest.TestCase):
         wait_for_width(False)
         self.assertEqual(side.bounding_box()["width"], compact)
         p.keyboard.press("Tab")
+        wait_for_width(False)
+        self.assertTrue(expand.evaluate("el => el === document.activeElement"))
+        self.assertEqual(expand.bounding_box(), toggle)
+        p.keyboard.press("Tab")
         wait_for_width(True)
-        self.assertEqual(expand.bounding_box()["x"], toggle_x)
+        self.assertEqual(expand.bounding_box(), toggle)
         self.assertTrue(side.evaluate("el => el.contains(document.activeElement)"))
         self.assertEqual(work.bounding_box(), folded_work)
         expand.press("Enter")

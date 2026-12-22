@@ -68,7 +68,7 @@ The dashed circle marks a feature that still needs a decision. Selecting a queue
 
 For projects with **Approve & deploy** enabled, Dibble also checks GitHub for completed reviews that predate tracking or were merged elsewhere. The read-only check looks at the 30 most recently updated PRs merged into `main` from the same repository. It matches the reviewed head and the last 100 commits on that PR by full SHA. Only revisions decided by the merge time qualify. Matches appear in history without creating a sharing receipt or recording a release. Unconfirmed reviews stay in the queue.
 
-On desktop, **Collapse sidebar** immediately leaves just the icons and counts visible. Move the pointer back over the icons or tab into the sidebar to read the labels without moving the screenshot. Use **Expand sidebar** to keep the labels visible. Your browser remembers the setting.
+On desktop, **Collapse sidebar** leaves just the icons and counts visible. Hover over the menu below the toggle or tab into it to read the labels. The toggle stays in place while the menu opens and closes. Choose **Expand sidebar** to keep the labels visible. Your browser remembers the setting.
 
 **Build history** includes unfinished reviews, which remain editable. Submitted reviews are read-only. To correct one before merge or release, choose **Reopen review** below **View history** and confirm. This restores it to the queue with decisions and comments intact, clears its agent receipt, and leaves any previously posted PR comment in place. Share again when ready. Merged, released and archived reviews stay locked.
 

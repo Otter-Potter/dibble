@@ -115,20 +115,12 @@ actions.theme = (button) => {
   $('[data-do="theme"]').focus();
 };
 function holdSidebarClosed(trigger) {
-  const side = trigger.closest("#side.compact:hover");
-  if (side && !touch.matches) {
-    side.classList.add("folded");
-    trigger.addEventListener("pointerleave", () => side.classList.remove("folded"), {once: true});
+  const menu = trigger.closest("#side.compact .sideMenu:hover");
+  if (menu && !touch.matches) {
+    menu.classList.add("folded");
+    trigger.addEventListener("pointerleave", () => menu.classList.remove("folded"), {once: true});
   }
 }
-// Keep the folded toggle under the pointer when approached directly.
-document.addEventListener("pointerover", (event) => {
-  const side = event.target.closest("#side.compact");
-  if (!side || side.contains(event.relatedTarget)) return;
-  const row = event.target.closest(".logoRow");
-  if (row) holdSidebarClosed(row);
-  else side.classList.remove("folded");
-});
 function show(title, html, placement = "sidebar") {
   const trigger = document.activeElement;
   // Uncover the new panel as soon as a pointer selects a sidebar action.
@@ -222,8 +214,6 @@ function sidebarToggle() {
 actions.toggleSidebar = (button) => {
   compactSidebar = !compactSidebar;
   $("#side").classList.toggle("compact", compactSidebar);
-  // Ignore the current hover until the pointer returns to the icon strip.
-  $("#side").classList.toggle("folded", compactSidebar);
   button.outerHTML = sidebarToggle();
   $(".sidebar-toggle").focus({ preventScroll: true });
   try {
@@ -319,7 +309,7 @@ const canShare = () => !closed() && !!build?.features.length && build.features.e
 function sidebar() {
   const progress = build?.features.filter(decided).length;
   return `<aside id="side" class="${compactSidebar ? "compact" : ""}"><div class="logoRow">${brand}${sidebarToggle()}${btn("drawer", "x", "", "plain narrow", "Close menu")}</div>
-    <div class="sideBody">
+    <div class="sideMenu"><div class="sideBody">
     <a class="plain left btn all-projects" href="/review/">${icon("layers")}All projects${queueCount()}</a>
     ${project ? `<button class="switcher" data-do="projects" popovertarget="project-menu" title="${attr(project.name)}">${avatar(project)}<span>${attr(project.name)}</span>${icon("chevrons-up-down", 16)}</button>` : btn("newProject", "plus", "Add project", "primary")}
     <button class="plain left" data-do="inbox">${icon("inbox")}Review queue${queueCount(queueProjects())}</button>
@@ -336,7 +326,7 @@ function sidebar() {
       ${btn("connect", "terminal", "Connect an agent", "plain left")}
       ${catalog.cloud ? "" : agentLink("plain left btn")}
       ${catalog.cloud ? "" : btn("logout", "log-out", "Sign out", "plain left")}
-    </footer></aside>`;
+    </footer></div></aside>`;
 }
 function mobileActions() {
   return btn("feedback", "message-square", "Feedback (" + feature.comments.length + ")", "outline") +

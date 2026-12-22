@@ -295,6 +295,9 @@ header {
   font-weight: 720;
   letter-spacing: -0.045em;
 }
+.sideMenu {
+  display: contents;
+}
 .sideBody,
 footer {
   padding: 13px;
@@ -1250,29 +1253,39 @@ body.sign {
   .sidebar-toggle {
     display: inline-flex;
   }
-  /* The open sidebar overlaps its neighbours. Its slot stays one icon wide. */
+  /* Only the menu below the toggle expands. Its header stays one icon wide. */
   #side.compact {
     --strip: 68px;
-    --visible: var(--strip);
     position: relative;
     z-index: 4;
-    flex: none;
-    width: var(--visible);
-    margin-right: calc(var(--strip) - var(--visible));
+    flex: 0 0 var(--strip);
+    border-right: 0;
+    overflow: visible;
+  }
+  #side.compact .logoRow {
+    justify-content: center;
+    padding: 0;
+    border-right: 1px solid var(--stroke);
+  }
+  #side.compact .brand {
+    display: none;
+  }
+  #side.compact .sideMenu {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: var(--strip);
+    background: var(--sidebar);
+    border-right: 1px solid var(--stroke);
+    overflow-y: auto;
     overflow-x: clip;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
-    transition: width 180ms ease, margin-right 180ms ease, box-shadow 180ms ease;
+    transition: width 180ms ease, box-shadow 180ms ease;
   }
-  /* Collapsing keeps focus on the toggle. Visiting another control reveals its label. */
-  #side.compact:is(:hover:not(.folded), :has(:focus-visible:not(.folded .sidebar-toggle))) {
-    --visible: var(--side);
+  #side.compact .sideMenu:is(:hover:not(.folded), :has(:focus-visible)) {
+    width: var(--side);
     box-shadow: 6px 0 18px #0002;
-  }
-  #side.compact :is(.logoRow, .brand) {
-    overflow: clip;
-  }
-  #side.compact :is(.brand img, .sidebar-toggle) {
-    flex: none;
   }
   #side.compact :is(.sideBody, footer) {
     padding: 8px 10px;
@@ -1301,15 +1314,11 @@ body.sign {
     white-space: nowrap;
     overflow: hidden;
   }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible:not(.folded .sidebar-toggle))) {
-    & .logoRow {
-      padding-inline: 15px;
-      gap: 0;
-    }
+  #side.compact .sideMenu:not(:hover:not(.folded), :has(:focus-visible)) {
     & :is(.left, .feat, .sideBody > .primary) {
       font-size: 0;
     }
-    & :is(.brand, .caps, .switcher > :not(.avatar)) {
+    & :is(.caps, .switcher > :not(.avatar)) {
       opacity: 0;
     }
     & .count {
@@ -1322,7 +1331,7 @@ body.sign {
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #side.compact {
+  #side.compact .sideMenu {
     transition: none;
   }
 }
