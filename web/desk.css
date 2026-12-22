@@ -1263,7 +1263,8 @@ body.sign {
     scrollbar-width: thin;
     transition: width 180ms ease, margin-right 180ms ease, box-shadow 180ms ease;
   }
-  #side.compact:is(:hover:not(.folded), :has(:focus-visible)) {
+  /* Collapsing keeps focus on the toggle. Visiting another control reveals its label. */
+  #side.compact:is(:hover:not(.folded), :has(:focus-visible:not(.folded .sidebar-toggle))) {
     --visible: var(--side);
     box-shadow: 6px 0 18px #0002;
   }
@@ -1272,10 +1273,6 @@ body.sign {
   }
   #side.compact :is(.brand img, .sidebar-toggle) {
     flex: none;
-  }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) .logoRow {
-    padding-inline: 15px;
-    gap: 0;
   }
   #side.compact :is(.sideBody, footer) {
     padding: 8px 10px;
@@ -1304,18 +1301,24 @@ body.sign {
     white-space: nowrap;
     overflow: hidden;
   }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) :is(.left, .feat, .sideBody > .primary) {
-    font-size: 0;
-  }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) :is(.brand, .caps, .switcher > :not(.avatar)) {
-    opacity: 0;
-  }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) .count {
-    position: absolute;
-    top: 0;
-    right: 0;
-    padding: 1px 4px;
-    font-size: 10px;
+  #side.compact:not(:hover:not(.folded), :has(:focus-visible:not(.folded .sidebar-toggle))) {
+    & .logoRow {
+      padding-inline: 15px;
+      gap: 0;
+    }
+    & :is(.left, .feat, .sideBody > .primary) {
+      font-size: 0;
+    }
+    & :is(.brand, .caps, .switcher > :not(.avatar)) {
+      opacity: 0;
+    }
+    & .count {
+      position: absolute;
+      top: 0;
+      right: 0;
+      padding: 1px 4px;
+      font-size: 10px;
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {

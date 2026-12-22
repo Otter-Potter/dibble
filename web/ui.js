@@ -492,6 +492,8 @@ async function loadReview() {
     const next = queue.find(item => item.id === bid) || queue[0];
     if (project.deployWorkflow && next && !next.undecided) await historyCheck;
     b = next?.mergedPR ? pendingReviews(project)[0]?.id : next?.id;
+    if (bid && b !== bid)
+      history.replaceState(null, "", b ? "?build=" + b + "&next=1" : "?project=" + project.slug);
   }
   if (!b) {
     render();
