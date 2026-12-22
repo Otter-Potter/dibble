@@ -153,7 +153,9 @@ class Browser(unittest.TestCase):
             p.locator("#side").wait_for()
             queue = p.locator("#side [data-do=inbox]")
             queue.click()
-            p.get_by_text("No reviews waiting.").wait_for()
+            self.assert_caught_up(p)
+            p.reload()
+            self.assert_caught_up(p)
             self.assertEqual(p.locator("#side .queue-count").count(), 0)
             p.locator("#side [data-do=history]").click()
             p.locator("#panel a.choice").get_by_text("PR #7 merged").wait_for()
@@ -172,7 +174,15 @@ class Browser(unittest.TestCase):
                            json={"status": "approved", "revision": "e"*40}).raise_for_status()
         p = self.page(1440)
         info = dict(repo="example/demo", number=1, snapshot="s", sha="a"*40, revision="e"*40, workflow="check.yml")
-        p.route("**/desk/builds/1/deployment", lambda route: route.fulfill(json=info))
+
+        def merge(route):
+            if route.request.method == "POST":
+                with sqlite3.connect(self.http.app.state.database) as db:
+                    db.execute("INSERT INTO deployment_merges VALUES (1,'example/demo','check.yml',1,?,?)",
+                               (info["sha"], now()))
+            route.fulfill(json=info)
+
+        p.route("**/desk/builds/1/deployment", merge)
         p.locator("#side [data-do=inbox]").click()
         p.locator("#panel a.choice").get_by_text("Ready to deploy").wait_for()
         p.keyboard.press("Escape")
@@ -184,6 +194,11 @@ class Browser(unittest.TestCase):
         self.assertEqual(p.locator("#side .queue-count").count(), 0)
         self.assertTrue(p.get_by_role("button", name="Deployment status").is_visible())
         self.assertEqual(p.locator("[data-do=decide]").count(), 0)
+        p.keyboard.press("Escape")
+        self.assert_caught_up(p)
+        p.locator("main [data-do=history]").click()
+        p.locator('#panel a[href="?build=1"]').click()
+        p.get_by_role("button", name="Deployment status").wait_for()
         self.assertFalse(self.errors)
 
     def setUp(self):
@@ -299,6 +314,14 @@ class Browser(unittest.TestCase):
         page.locator(target).wait_for()
         self.assertEqual(page.evaluate("document.documentElement.scrollWidth"), width)
         return page
+
+    def assert_caught_up(self, page):
+        heading = page.locator("main .caught-up h1")
+        heading.wait_for()
+        self.assertIn("All caught up", heading.inner_text())
+        page.locator(".caught-up img").evaluate("img => img.decode()")
+        self.assertTrue(page.locator("main").get_by_role("button", name="View build history").is_visible())
+        self.assertEqual(page.locator(".intro, #rail, .mobileDock, #side [data-do=feature]").count(), 0)
 
     def test_review_round_trip(self):
         for w in (320, 768, 1024):
@@ -442,17 +465,21 @@ class Browser(unittest.TestCase):
 
         def wait_for_width(wide):
             p.wait_for_function("""([wide, normal]) => {
-                const side = document.querySelector("#side");
-                if (!side || side.getAnimations().length) return false;
-                const width = side.getBoundingClientRect().width;
+                const menu = document.querySelector("#side.compact .sideMenu") || document.querySelector("#side");
+                if (!menu || menu.getAnimations().length) return false;
+                const width = menu.getBoundingClientRect().width;
                 return wide ? width >= normal * 0.95 : width >= 48 && width <= 80;
             }""", arg=[wide, width])
 
+        # Check the menu width on the click itself, before any further pointer events.
+        side.evaluate("""el => window.addEventListener("click", () => {
+            window.widthOnCollapse = el.querySelector(".sideMenu").getBoundingClientRect().width;
+        }, {once: true})""")
         collapse.click()
         self.assertEqual(expand.get_attribute("aria-expanded"), "false")
-        p.mouse.move(900, 200)
         wait_for_width(False)
         compact = side.bounding_box()["width"]
+        self.assertEqual(p.evaluate("window.widthOnCollapse"), compact)
         toggle = expand.bounding_box()
         self.assertAlmostEqual(toggle["x"] + toggle["width"] / 2, compact / 2, delta=1)
         folded_work = work.bounding_box()
@@ -465,18 +492,32 @@ class Browser(unittest.TestCase):
         self.assertFalse(feature_label.evaluate(readable))
 
         # Approaching the folded toggle directly must not slide the logo under the pointer.
-        p.mouse.move(compact / 2, toggle["y"] + toggle["height"] / 2)
+        centre = (compact / 2, toggle["y"] + toggle["height"] / 2)
+        p.mouse.move(*centre)
         wait_for_width(False)
-        expand.click()
+        p.mouse.click(*centre)
+        self.assertTrue(collapse.is_visible())
+        self.assertEqual(brand.bounding_box()["x"], brand_x)
+        self.assertEqual(collapse.bounding_box()["x"], toggle_x)
+        collapse.click()
+        wait_for_width(False)
+        # Hovering the menu reveals its labels without moving the header.
+        p.mouse.move(24, 200)
+        wait_for_width(True)
+        self.assertEqual(expand.bounding_box(), toggle)
+        self.assertFalse(brand.is_visible())
+        self.assertEqual(work.bounding_box(), folded_work)
+        self.assertTrue(feature_label.evaluate(readable))
+        self.assertIn(feature_label.evaluate("el => getComputedStyle(el).textAlign"), ("left", "start"))
+        # Click the same coordinates from below so the test can't follow a moving button.
+        p.mouse.move(*centre, steps=8)
+        wait_for_width(False)
+        self.assertEqual(expand.bounding_box(), toggle)
+        p.mouse.click(*centre)
         self.assertTrue(collapse.is_visible())
         collapse.click()
         p.mouse.move(24, 200)
         wait_for_width(True)
-        self.assertEqual(brand.bounding_box()["x"], brand_x)
-        self.assertEqual(expand.bounding_box()["x"], toggle_x)
-        self.assertEqual(work.bounding_box(), folded_work)
-        self.assertTrue(feature_label.evaluate(readable))
-        self.assertIn(feature_label.evaluate("el => getComputedStyle(el).textAlign"), ("left", "start"))
         queue.click()
         panel = p.locator("#panel")
         panel.wait_for()
@@ -498,10 +539,20 @@ class Browser(unittest.TestCase):
         wait_for_width(False)
         self.assertEqual(side.bounding_box()["width"], compact)
         p.keyboard.press("Tab")
+        wait_for_width(False)
+        self.assertTrue(expand.evaluate("el => el === document.activeElement"))
+        self.assertEqual(expand.bounding_box(), toggle)
+        p.keyboard.press("Tab")
         wait_for_width(True)
-        self.assertEqual(expand.bounding_box()["x"], toggle_x)
+        self.assertEqual(expand.bounding_box(), toggle)
         self.assertTrue(side.evaluate("el => el.contains(document.activeElement)"))
         self.assertEqual(work.bounding_box(), folded_work)
+        expand.press("Enter")
+        collapse.press("Enter")
+        wait_for_width(False)
+        self.assertTrue(expand.evaluate("el => el === document.activeElement"))
+        p.keyboard.press("Tab")
+        wait_for_width(True)
         p.set_viewport_size({"width": 1040, "height": 844})
         p.locator("header [data-do=drawer]").tap()
         self.assertGreater(side.bounding_box()["width"], compact * 2)
@@ -651,6 +702,7 @@ class Browser(unittest.TestCase):
         p.locator("#panel").get_by_text("No reviews waiting.").wait_for()
         self.assertEqual(p.locator("#side .queue-count").count(), 0)
         p.keyboard.press("Escape")
+        self.assertEqual(p.locator("#comment").input_value(), "Keep this draft")
         p.locator("#side [data-do=history]").click()
         choice.get_by_text("Shared").wait_for()
         self.assertFalse(self.errors)
@@ -691,6 +743,51 @@ class Browser(unittest.TestCase):
         page.locator("#paper img").wait_for()
         self.assertEqual(page.locator(".intro h1").inner_text(), "A feature")
         page.close()
+
+    def test_project_skips_newer_closed_build(self):
+        headers = {"X-Review": "1"}
+        revision = "b"*40
+        self.http.post("/desk/builds", headers=headers, json=dict(
+            project="demo", title="Released", version="v2", revision=revision,
+            features=[dict(title="Published feature", summary="Check spacing")])).raise_for_status()
+        self.http.post("/desk/features/3/decision", headers=headers,
+                       json=dict(status="approved", revision=revision)).raise_for_status()
+        self.http.post("/desk/builds/2/released", headers=headers, json=dict(revision=revision)).raise_for_status()
+        p = self.page(1440, ".intro h1", "?project=demo")
+        self.assertEqual(p.locator(".intro h1").inner_text(), "A feature")
+        self.assertEqual(p.locator("#side .queue-count").all_inner_texts(), ["1", "1"])
+        p.goto(URL + "/review/?build=2&next=1")
+        self.assertEqual(p.locator(".intro h1").inner_text(), "A feature")
+        self.assertTrue(p.url.endswith("?build=1&next=1"))
+        p.locator("#side [data-do=history]").click()
+        p.locator('#panel a[href="?build=2"]').click()
+        p.get_by_role("heading", name="Published feature").wait_for()
+        self.assertTrue(p.get_by_role("button", name="View history", exact=True).is_visible())
+        self.assertEqual(p.locator("[data-do=decide]").count(), 0)
+        self.assertFalse(self.errors)
+
+    def test_last_release_clears_only_this_project(self):
+        headers = {"X-Review": "1"}
+        self.http.post("/desk/projects", headers=headers, json=dict(slug="other", name="Other")).raise_for_status()
+        self.http.post("/desk/builds", headers=headers, json=dict(
+            project="other", title="Other build", version="v1", revision="c"*40,
+            features=[dict(title="Other feature", summary="Check the layout")])).raise_for_status()
+        for fid in (1, 2):
+            self.http.post(f"/desk/features/{fid}/decision", headers=headers,
+                           json=dict(status="approved", revision="e"*40)).raise_for_status()
+        p = self.page(1440)
+        p.get_by_role("button", name="Decision history", exact=True).click()
+        p.locator("#panel [data-do=released]").click()
+        p.locator("#fields button[type=submit]").click()
+        self.assert_caught_up(p)
+        self.assertEqual(p.locator("#side .all-projects .count").inner_text(), "1")
+        self.assertEqual(p.locator("#side [data-do=inbox] .count").count(), 0)
+        p.reload()
+        self.assert_caught_up(p)
+        p.goto(URL + "/review/?build=1&next=1")
+        self.assert_caught_up(p)
+        self.assertTrue(p.url.endswith("?project=demo"))
+        self.assertFalse(self.errors)
 
     def test_fullscreen_exit_stays_clear(self):
         for width in (320, 810, 1440):
@@ -846,11 +943,9 @@ class Browser(unittest.TestCase):
         self.assertNotIn("GitHub", p.locator("#panel").inner_text())
         self.assertNotIn("Copy", p.locator("#panel").inner_text())
         self.assertTrue(p.locator("#panel").evaluate("el=>el.scrollWidth<=el.clientWidth"))
-        p.keyboard.press("Escape")
-        p.set_viewport_size({"width": 1440, "height": 844})
-        p.get_by_role("button", name="View sharing receipt").click()
-        panel.locator(".receipt").wait_for()
         self.assertEqual(p.evaluate("writes.length"), 1)
+        p.keyboard.press("Escape")
+        self.assert_caught_up(p)
         self.assertFalse(self.errors)
 
     def test_submitted_review_queue_and_history(self):
@@ -861,8 +956,8 @@ class Browser(unittest.TestCase):
         share.tap()
         panel.get_by_role("button", name="Share with Codex").tap()
         panel.locator(".receipt").wait_for()
-        p.keyboard.press("Escape")
-        self.assertTrue(p.locator(".mobileDock [data-do=buildInfo]").is_visible())
+        panel.get_by_role("button", name="Close", exact=True).tap()
+        self.assert_caught_up(p)
         p.locator("header [data-do=drawer]").tap()
         all_projects = p.get_by_role("link", name="All projects")
         queue = p.locator("[data-do=inbox]")
@@ -871,10 +966,11 @@ class Browser(unittest.TestCase):
         queue.tap()
         panel.get_by_text("No reviews waiting.").wait_for()
         p.keyboard.press("Escape")
-        p.set_viewport_size({"width": 1440, "height": 844})
-        p.locator("#side [data-do=history]").click()
-        panel.locator('a[href="?build=1"]').click()
+        p.locator("main [data-do=history]").tap()
+        panel.locator('a[href="?build=1"]').tap()
         p.locator("#paper img").wait_for()
+        self.assertTrue(p.locator(".mobileDock [data-do=buildInfo]").is_visible())
+        p.set_viewport_size({"width": 1440, "height": 844})
         rail = p.locator("#rail")
         self.assertIn("Check spacing", rail.locator(".decision").inner_text())
         self.assertEqual(rail.locator("[data-do=decide]:enabled").count(), 0)
@@ -888,15 +984,24 @@ class Browser(unittest.TestCase):
         self.assertFalse(queue.locator(".count").is_visible())
         p.get_by_role("button", name="View sharing receipt").click()
         panel.locator(".receipt").wait_for()
-        self.assertEqual(panel.locator("[data-do=shareAgent]").count(), 0)
+        self.assertEqual(panel.locator("[data-do=shareAgent], #agent-prompt").count(), 0)
         p.keyboard.press("Escape")
+        self.assertTrue(history.is_visible())
+        self.assertEqual(p.locator(".caught-up").count(), 0)
+        queue.click()
+        self.assert_caught_up(p)
         all_projects.click()
         p.locator(".dashboard").wait_for()
         self.assertFalse(queue.locator(".count").is_visible())
         queue.click()
         panel.get_by_text("No reviews waiting.").wait_for()
         p.keyboard.press("Escape")
+        self.assertEqual(p.locator(".project-open").get_attribute("href"), "?project=demo")
+        self.assertIn("All caught up", p.locator(".project-open").inner_text())
         p.locator(".project-open").click()
+        self.assert_caught_up(p)
+        p.locator("main [data-do=history]").click()
+        panel.locator('a[href="?build=1"]').click()
         p.get_by_role("button", name="Decision history").click()
         self.assertTrue(panel.get_by_role("button", name="Reopen review").is_visible())
         p.keyboard.press("Escape")

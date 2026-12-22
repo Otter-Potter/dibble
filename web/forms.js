@@ -210,7 +210,7 @@ actions.released = () =>
     "Record release",
     async () => {
       await api("builds/" + build.id + "/released", { revision: build.revision });
-      location.reload();
+      location.replace("?project=" + project.slug);
     },
   );
 actions.handoff = () => canShare() && openSharing();

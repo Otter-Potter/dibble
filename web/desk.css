@@ -295,6 +295,9 @@ header {
   font-weight: 720;
   letter-spacing: -0.045em;
 }
+.sideMenu {
+  display: contents;
+}
 .sideBody,
 footer {
   padding: 13px;
@@ -1090,6 +1093,36 @@ pre {
   transform: translate(-50%, 0);
   opacity: 1;
 }
+.caught-up {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  overflow: auto;
+  text-align: center;
+  padding: 32px 20px max(32px, 9dvh);
+  background: var(--bg);
+}
+.caught-up > * { flex: none; }
+.caught-up img {
+  margin: auto auto 18px;
+  width: min(300px, 90%);
+  height: auto;
+}
+.caught-up h1 {
+  font-size: clamp(26px, 4vw, 34px);
+  outline: none;
+}
+.caught-up p {
+  margin: 8px auto 24px;
+  max-width: 36ch;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.caught-up button { min-height: 44px; padding-inline: 18px; margin-bottom: auto; }
+.empty-queue { text-align: center; padding: 32px 0; }
+.empty-queue svg { color: var(--good); }
+.empty-queue img { width: min(180px, 100%); height: auto; }
 .sign {
   display: grid;
   place-items: center;
@@ -1220,32 +1253,39 @@ body.sign {
   .sidebar-toggle {
     display: inline-flex;
   }
-  /* The open sidebar overlaps its neighbours. Its slot stays one icon wide. */
+  /* Only the menu below the toggle expands. Its header stays one icon wide. */
   #side.compact {
     --strip: 68px;
-    --visible: var(--strip);
     position: relative;
     z-index: 4;
-    flex: none;
-    width: var(--visible);
-    margin-right: calc(var(--strip) - var(--visible));
+    flex: 0 0 var(--strip);
+    border-right: 0;
+    overflow: visible;
+  }
+  #side.compact .logoRow {
+    justify-content: center;
+    padding: 0;
+    border-right: 1px solid var(--stroke);
+  }
+  #side.compact .brand {
+    display: none;
+  }
+  #side.compact .sideMenu {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    width: var(--strip);
+    background: var(--sidebar);
+    border-right: 1px solid var(--stroke);
+    overflow-y: auto;
     overflow-x: clip;
+    overscroll-behavior: contain;
     scrollbar-width: thin;
-    transition: width 180ms ease, margin-right 180ms ease, box-shadow 180ms ease;
+    transition: width 180ms ease, box-shadow 180ms ease;
   }
-  #side.compact:is(:hover:not(.folded), :has(:focus-visible)) {
-    --visible: var(--side);
+  #side.compact .sideMenu:is(:hover:not(.folded), :has(:focus-visible)) {
+    width: var(--side);
     box-shadow: 6px 0 18px #0002;
-  }
-  #side.compact :is(.logoRow, .brand) {
-    overflow: clip;
-  }
-  #side.compact :is(.brand img, .sidebar-toggle) {
-    flex: none;
-  }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) .logoRow {
-    padding-inline: 15px;
-    gap: 0;
   }
   #side.compact :is(.sideBody, footer) {
     padding: 8px 10px;
@@ -1274,22 +1314,24 @@ body.sign {
     white-space: nowrap;
     overflow: hidden;
   }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) :is(.left, .feat, .sideBody > .primary) {
-    font-size: 0;
-  }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) :is(.brand, .caps, .switcher > :not(.avatar)) {
-    opacity: 0;
-  }
-  #side.compact:not(:hover:not(.folded), :has(:focus-visible)) .count {
-    position: absolute;
-    top: 0;
-    right: 0;
-    padding: 1px 4px;
-    font-size: 10px;
+  #side.compact .sideMenu:not(:hover:not(.folded), :has(:focus-visible)) {
+    & :is(.left, .feat, .sideBody > .primary) {
+      font-size: 0;
+    }
+    & :is(.caps, .switcher > :not(.avatar)) {
+      opacity: 0;
+    }
+    & .count {
+      position: absolute;
+      top: 0;
+      right: 0;
+      padding: 1px 4px;
+      font-size: 10px;
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  #side.compact {
+  #side.compact .sideMenu {
     transition: none;
   }
 }
