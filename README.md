@@ -60,7 +60,7 @@ The optional Caddy service obtains the certificate and forwards traffic. Use onl
 
 ## All projects
 
-Select a project card to open its newest outstanding review, starting with the first undecided feature. If the queue is empty, the card opens the latest review or the empty project. Use **New review** or **Connect an agent** directly on a card. Shared review links still open the specified build and feature.
+Choose a project from the dashboard or project menu to open its newest outstanding review, starting with the first undecided feature. Once the queue is clear, **All caught up!** replaces the last feature. You can still open past reviews from **View build history** or follow a direct link to a specific build and feature. New projects show setup options until the first review arrives.
 
 **All projects** shows the total number of outstanding reviews and takes you back to the dashboard. The dashboard queue covers all projects. Inside a project, **Review queue** counts only that project's reviews. Empty queues have no badge. A review stays in the queue until you share it with an agent, submit it to a private PR, merge it in Dibble or record a release. Archived builds stay out of the queue.
 
@@ -68,7 +68,7 @@ The dashed circle marks a feature that still needs a decision. Selecting a queue
 
 For projects with **Approve & deploy** enabled, Dibble also checks GitHub for completed reviews that predate tracking or were merged elsewhere. The read-only check looks at the 30 most recently updated PRs merged into `main` from the same repository. It matches the reviewed head and the last 100 commits on that PR by full SHA. Only revisions decided by the merge time qualify. Matches appear in history without creating a sharing receipt or recording a release. Unconfirmed reviews stay in the queue.
 
-On desktop, **Collapse sidebar** keeps just the icons and counts visible. Hover over the sidebar or tab into it to read the labels without moving the screenshot. Use **Expand sidebar** to keep the labels visible. Your browser remembers the setting.
+On desktop, **Collapse sidebar** immediately leaves just the icons and counts visible. Move the pointer back over the icons or tab into the sidebar to read the labels without moving the screenshot. Use **Expand sidebar** to keep the labels visible. Your browser remembers the setting.
 
 **Build history** includes unfinished reviews, which remain editable. Submitted reviews are read-only. To correct one before merge or release, choose **Reopen review** below **View history** and confirm. This restores it to the queue with decisions and comments intact, clears its agent receipt, and leaves any previously posted PR comment in place. Share again when ready. Merged, released and archived reviews stay locked.
 

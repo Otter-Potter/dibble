@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 188" fill="none" stroke-linecap="round" stroke-linejoin="round">
+  <!-- A little time off the clock. -->
+  <path fill="#52cabc" opacity=".18" d="M60 114c-42 6-49 20-13 23 15 2 17 6 6 9-15 5 2 14 37 16 49 4 93 4 133-2 33-5 37-11 20-15-11-3-10-5 8-8 46-9 8-29-37-26z"/>
+  <g stroke="#36b5ac" stroke-width="3.2">
+    <path d="M26 137h19m9 14h29m16 9h51m13-1h12m15-3h24m10-8h26m14-17h10M70 170h18m88 3h23"/>
+  </g>
+  <g fill="#ffce57" stroke="#f8b843" stroke-width="1.7">
+    <path d="M56 45q1 12 11 13-10 2-11 14-2-12-12-14 10-1 12-13ZM230 30q1 15 14 17-13 3-14 18-2-15-14-18 12-2 14-17Z"/>
+    <circle cx="247" cy="76" r="2.5"/><circle cx="76" cy="29" r="2"/>
+  </g>
+  <path stroke="#ff8574" stroke-width="4" d="m181 28 3-11m9 16 10-9m-1 18 7-1M35 93l-5-4m18-3-2-7"/>
+  <g stroke="#42262a" stroke-width="3.5">
+    <!-- Striped float -->
+    <path fill="#ff8978" d="M61 101c29-24 149-23 176 3 16 15 6 32-18 39-34 11-108 12-143-1-26-9-31-28-15-41Z"/>
+    <path fill="#e55c55" stroke="none" d="M54 117c9 29 175 37 189 0 4 43-188 45-189 0Z"/>
+    <path fill="#ffedcd" stroke="none" d="M85 91c-18 8-20 23-17 32l-13-9q2-13 30-23Zm143 9q8 4 13 12l-11 15q6-17-2-27Z"/>
+    <ellipse cx="148" cy="108" rx="67" ry="16" fill="#a73940"/>
+    <!-- Otter -->
+    <path fill="#b96944" d="M96 109q1-35 38-33c35 1 39 15 54 17q9 1 15 10c9 22-100 30-107 6Z"/>
+    <path fill="#ffcf93" stroke="none" d="M115 118q4-25 31-25 25 2 29 27c-14 5-41 5-60-2Z"/>
+    <g transform="rotate(-10 122 71)">
+      <circle cx="84" cy="48" r="12" fill="#b96944"/>
+      <circle cx="84" cy="48" r="5.5" fill="#794130" stroke="none"/>
+      <circle cx="155" cy="46" r="12" fill="#b96944"/>
+      <circle cx="155" cy="46" r="5.5" fill="#794130" stroke="none"/>
+      <path fill="#cf8350" d="M73 75c0-26 22-47 49-47s48 19 48 47c0 41-97 43-97 0Z"/>
+      <path fill="#ffdda9" stroke="none" d="M79 79q0-25 25-25 11 0 19 7 10-9 21-7 19 2 20 23c0 35-85 35-85 2Z"/>
+      <path d="M92 70q6-9 13 0m34-1q6-9 13 0M112 83q6 7 11-1 4 8 11 0" stroke-width="3.3"/>
+      <path fill="#42262a" d="M118 75q5-2 10 0-1 4-5 4t-5-4Z"/>
+      <path stroke="#ff947a" stroke-width="6" d="M90 80h7m50-1h7"/>
+      <path d="m78 79-13-4m14 11-12 3m98-11 12-6m-12 12 13 2" stroke-width="2.6"/>
+    </g>
+    <!-- A completed review, held between two paws -->
+    <g transform="rotate(13 180 95)">
+      <rect x="156" y="61" width="53" height="66" rx="8" fill="#fff9ed"/>
+      <circle cx="182.5" cy="85" r="15.5" fill="#56d3bd" stroke="none"/>
+      <path d="m175 85 5 5 10-11" stroke="#124742" stroke-width="4"/>
+      <path stroke="#cca796" stroke-width="3" d="M169 108h27m-27 7h17"/>
+    </g>
+    <path fill="#ca7c4f" d="M131 113c3-11 15-18 25-16 12 2 11 14 0 20q-10 6-19 5m61-12c-6-16 11-22 18-11 5 9 0 15-10 20"/>
+    <path stroke-width="2.5" d="m154 99-4 4m11-2-4 4m43-8 4 5m3-7 3 5"/>
+    <path fill="#ff8978" d="M81 108c5 20 124 22 134 0l13 21q-72 37-158-1" stroke="none"/>
+    <path d="M81 108c5 20 124 22 134 0"/>
+    <path fill="#ffedcd" stroke="none" d="M93 119q11 1 20 4-8 12-3 24l-23-4q-3-14 6-24Zm94 4q12-2 19-5 10 9 7 25l-22 4q4-14-4-24Z"/>
+    <path stroke="#fff4d8" stroke-width="3" d="M126 132q7 1 17 1m8 0h2"/>
+  </g>
+</svg>

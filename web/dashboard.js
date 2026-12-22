@@ -15,21 +15,21 @@ function queueCount(projects = catalog.projects) {
 
 function projectCard(p) {
   const pending = pendingReviews(p);
-  const next = pending[0] || p.builds[0];
-  const href = next ? "?build=" + next.id + (pending.length ? "&next=1" : "") : "?project=" + p.slug;
-  const label = pending.length ? (next.undecided ? "Start reviewing" : readyLabel(p, next))
-    : next ? "Open review" : "Open project";
+  const next = pending[0];
+  const href = next ? "?build=" + next.id + "&next=1" : "?project=" + p.slug;
+  const label = next ? (next.undecided ? "Start reviewing" : readyLabel(p, next)) : "Open project";
   return `<article class="project-card${pending.length ? " actionable" : ""}">
     <a href="${href}" class="project-open">
       <div class="project-heading">${avatar(p)}
         <div><h2>${attr(p.name)}</h2><small>${attr(p.repo || p.slug)}</small></div>
       </div>
       <div class="project-summary">
-        ${next ? `<div class="row wrap">${badge(pending.length && next.undecided ? "pending" : next.status)}
+        ${next ? `<div class="row wrap">${badge(next.undecided ? "pending" : next.status)}
           ${pending.length > 1 ? `<small>+ ${pending.length - 1} more pending</small>` : ""}</div>
           <h3>${attr(next.title)}</h3>
           <small>${attr(next.version)} · ${next.total - next.undecided} of ${next.total} reviewed · ${next.open} open ${next.open === 1 ? "note" : "notes"}</small>`
-          : "<h3>No reviews yet</h3><p>Add your first build or connect an agent to submit it.</p>"}
+          : p.builds.length ? "<h3>All caught up!</h3><p>Past reviews are in Build history.</p>"
+            : "<h3>No reviews yet</h3><p>Add your first build or connect an agent to submit it.</p>"}
       </div>
       <span class="card-action">${label} ${icon("arrow-right", 16)}</span>
     </a>

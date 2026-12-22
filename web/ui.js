@@ -52,6 +52,7 @@ const panel = document.createElement("section");
 panel.id = "panel";
 panel.setAttribute("aria-labelledby", "panel-title");
 let panelTrigger;
+let returnToProject = false;
 const touch = matchMedia("(max-width: 1040px)");
 let catalog,
   project,
@@ -122,8 +123,11 @@ function holdSidebarClosed(trigger) {
 }
 // Keep the folded toggle under the pointer when approached directly.
 document.addEventListener("pointerover", (event) => {
-  const row = event.target.closest("#side.compact .logoRow");
-  if (row && !row.parentElement.contains(event.relatedTarget)) holdSidebarClosed(row);
+  const side = event.target.closest("#side.compact");
+  if (!side || side.contains(event.relatedTarget)) return;
+  const row = event.target.closest(".logoRow");
+  if (row) holdSidebarClosed(row);
+  else side.classList.remove("folded");
 });
 function show(title, html, placement = "sidebar") {
   const trigger = document.activeElement;
@@ -151,6 +155,7 @@ actions.close = () => {
   const target = panelTrigger?.offsetWidth ? panelTrigger : $("header [data-do=drawer]");
   target?.focus({preventScroll: true});
   panelTrigger = null;
+  if (returnToProject) showProjectHome();
 };
 async function copy(text) {
   try {
@@ -217,7 +222,8 @@ function sidebarToggle() {
 actions.toggleSidebar = (button) => {
   compactSidebar = !compactSidebar;
   $("#side").classList.toggle("compact", compactSidebar);
-  $("#side").classList.remove("folded");
+  // Ignore the current hover until the pointer returns to the icon strip.
+  $("#side").classList.toggle("folded", compactSidebar);
   button.outerHTML = sidebarToggle();
   $(".sidebar-toggle").focus({ preventScroll: true });
   try {
@@ -258,7 +264,7 @@ async function checkMergedReviews(data) {
 }
 
 function checkHistory(data) {
-  checkMergedReviews(data).then(() => {
+  return checkMergedReviews(data).then(() => {
     if (data === catalog && data.projects.some(p => p.builds.some(b => b.mergedPR))) refreshQueue();
   });
 }
@@ -274,7 +280,8 @@ async function reviewList(title, contents) {
     catalog = data;
     if (project) project = catalog.projects.find(p => p.slug === project.slug);
     refreshQueue();
-    loading.outerHTML = contents();
+    const html = contents();
+    if (html) loading.outerHTML = html;
   } catch (err) {
     loading.textContent = err.message;
   }
@@ -284,14 +291,20 @@ actions.inbox = () => reviewList("Review queue", () => {
     const items = pendingReviews(p);
     if (!items.length) return "";
     const links = items.map((b) => {
-      if (!b.undecided) return buildChoice(b, readyLabel(p, b));
+      if (!b.undecided) return buildChoice(b, readyLabel(p, b), true);
       const left = b.undecided + (b.undecided === 1 ? " feature left" : " features left");
       const notes = b.open ? " · " + b.open + (b.open === 1 ? " open comment" : " open comments") : "";
       return buildChoice(b, left + notes, true);
     });
     return `<h3 class="section-title">${avatar(p)}${attr(p.name)}</h3>${links.join("")}`;
   });
-  return sections.join("") || "<p>No reviews waiting.</p>";
+  const entries = sections.join("");
+  if (entries) return entries;
+  // Leave unsent feedback intact if another tab completed this review.
+  if (build && (closed() || (!mark && ![...feedbackDrafts.values()].some(Boolean))))
+    return showProjectHome();
+  return `<div class="empty-queue">${$(".caught-up") ? icon("circle-check", 30) : queueArt}
+    <p>No reviews waiting.</p></div>`;
 });
 actions.history = () => reviewList("Build history", () => {
   const links = project.builds.map((b) => {
@@ -342,15 +355,25 @@ function header() {
         : ""
     }</header>`;
 }
+const queueArt = '<img src="/review-static/caught-up.svg" alt="" width="300" height="188">';
+function projectHome() {
+  if (project?.builds.length) return `<section class="caught-up">
+    ${queueArt}
+    <h1 tabindex="-1">All caught up!</h1>
+    <p>Nothing to review in <bdi>${attr(project.name)}</bdi> right now.</p>
+    ${btn("history", "history", "View build history", "outline")}
+  </section>`;
+  return `<div class="sign"><section class="signin">${icon("layers", 38)}<h1>${attr(project?.name || "Your first project")}</h1>
+    <p>${project ? "Submit a build here or connect an agent to send screenshots from your repository." : "Bring your screenshots, test links and decisions together in one private workspace."}</p>
+    ${project ? btn("newBuild", "plus", "New review", "primary") : btn("newProject", "plus", "Add project", "primary")} ${btn("connect", "terminal", "Connect an agent", "outline")}</section></div>`;
+}
 function render() {
   if (panel.isConnected) actions.close();
   document.title = (build ? feature.title + " · " : "") + "Dibble";
   $("#app").innerHTML = `${sidebar()}<button class="scrim" aria-label="Close navigation" data-do="drawer"></button><main>${header()}
     ${
       !build
-        ? `<div class="sign"><section class="signin">${icon("layers", 38)}<h1>${attr(project?.name || "Your first project")}</h1>
-    <p>${project ? "Submit a build here or connect an agent to send screenshots from your repository." : "Bring your screenshots, test links and decisions together in one private workspace."}</p>
-    ${project ? btn("newBuild", "plus", "New review", "primary") : btn("newProject", "plus", "Add project", "primary")} ${btn("connect", "terminal", "Connect an agent", "outline")}</section></div>`
+        ? projectHome()
         : `<div class="workspace">
       <section id="work"><div class="intro">
       <div class="row"><div class="meta"><button class="plain" data-do="buildInfo">${icon("git-commit-horizontal", 15)} ${build.revision.slice(0, 8)}</button><span>·</span>${dateLabel(build.created)}</div>
@@ -421,9 +444,23 @@ async function sync() {
 // Use the confirmed handoff immediately, even if the reviewer closed the panel
 // while the request was in flight. Keep the receipt or deployment panel open.
 function finishReview(state) {
+  const wasOpen = !closed();
   Object.assign(build, state);
   Object.assign(project.builds.find(b => b.id === build.id), state);
+  if (wasOpen && closed() && !pendingReviews(project).length) {
+    if (!panel.isConnected) return showProjectHome();
+    returnToProject = true;
+  }
   refreshReview(true);
+}
+function showProjectHome() {
+  returnToProject = false;
+  if (pendingReviews(project).length) return;
+  build = feature = image = oldImage = mark = focusNote = null;
+  document.body.classList.remove("drawer", "feedback", "enlarged");
+  history.replaceState(null, "", "?project=" + project.slug);
+  render();
+  $(".caught-up h1")?.focus({preventScroll: true});
 }
 function refreshReview(redraw) {
   $("#side").outerHTML = sidebar();
@@ -438,7 +475,7 @@ function refreshReview(redraw) {
 async function loadReview() {
   catalog = await api("projects");
   if (query.has("agents") && !catalog.cloud) return agentSettings();
-  checkHistory(catalog);
+  const historyCheck = checkHistory(catalog);
   if (!query.has("project") && !query.has("build") && !query.has("setup")) return dashboard();
   const bid = +query.get("build");
   project =
@@ -446,14 +483,23 @@ async function loadReview() {
     catalog.projects.find((p) => p.slug === query.get("project")) ||
     catalog.projects.find((p) => pendingReviews(p).length) ||
     catalog.projects[0];
-  const b = bid || project?.builds[0]?.id;
+  // Only explicit build links should open past reviews. A queue link can go
+  // stale between choosing the project and fetching its latest state.
+  const fromQueue = !bid || query.get("next") === "1";
+  let b = bid;
+  if (fromQueue && project) {
+    const queue = pendingReviews(project);
+    const next = queue.find(item => item.id === bid) || queue[0];
+    if (project.deployWorkflow && next && !next.undecided) await historyCheck;
+    b = next?.mergedPR ? pendingReviews(project)[0]?.id : next?.id;
+  }
   if (!b) {
     render();
     return;
   }
   build = await api("builds/" + b);
   const requested = build.features.find((f) => f.id === +query.get("feature"));
-  const pending = query.get("next") === "1" && !closed() && build.features.find((f) => f.status === "pending");
+  const pending = fromQueue && !closed() && build.features.find((f) => f.status === "pending");
   choose(requested || pending || build.features[0], true);
 }
 window.addEventListener("DOMContentLoaded", () =>
