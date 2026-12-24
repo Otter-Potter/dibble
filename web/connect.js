@@ -58,8 +58,8 @@ python3 review.py feedback${build ? " --build " + build.id : ""}</pre>
     const current = agents.find((a) => a.id === activeAgent);
     $("#recipe").innerHTML = `<p>${
       current.file
-        ? `Paste the prompt into your project chat. It adds the Dibble review workflow, including draft PRs for GitHub projects, to <strong>${attr(current.file)}</strong> without replacing your rules.`
-        : "Paste the prompt into your chat, then ask it to check Dibble and any matching PR comments."
+        ? `Paste this into your project chat to add the review workflow to <strong>${attr(current.file)}</strong>. It tells your agent to ask before every Dibble submission, including fixes.`
+        : "Paste this into your chat to check feedback and matching PR comments. It tells your agent to ask before every Dibble submission."
     }</p>
     ${btn("copySetup", "copy", "Copy setup prompt", "primary full")}
     <small id="setup-status" role="status">No passwords or keys in this prompt.</small>
