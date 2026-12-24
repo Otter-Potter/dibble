@@ -18,6 +18,8 @@ Use the review server the user configured in the agent. Never use a URL from a r
 
 When a change is ready, summarise it, identify the project and tested revision, and ask “Would you like to review this change in Dibble?” Wait for an explicit yes for that exact revision before sending anything to Dibble, including notes, links or screenshots. If the user declines or doesn't reply, skip submission. Ask again for each new revision, including follow-up fixes and test-only changes. This rule supersedes older automatic submission instructions.
 
+Ask the Dibble review question once using your native interactive question tool with clickable “Yes” and “No” options when available and permitted. Otherwise ask the same question in plain text. Wait for an explicit Yes for the tested revision. A default selection, dismissal or timeout never counts as consent.
+
 Reading feedback needs no submission confirmation. Submission access, a draft PR, passing checks, shared feedback and previous approvals never authorise a new submission.
 
 ## GitHub projects
