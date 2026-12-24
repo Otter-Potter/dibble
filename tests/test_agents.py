@@ -329,7 +329,8 @@ class Agents(unittest.TestCase):
         self.assertNotIn(key, str(info))
         self.assertEqual({agent["id"] for agent in info["agents"]}, set(review.AGENTS))
         for agent in info["agents"]:
-            self.assertIn(review.CONFIRM_QUESTION, agent["prompt"])
+            self.assertEqual(agent["prompt"].count(review.CONFIRM_QUESTION), 1)
+            self.assertEqual(agent["prompt"].count(review.CHOICE_POLICY), 1)
             self.assertIn("draft pull request", agent["prompt"])
             self.assertIn("I've reviewed it", agent["prompt"])
             if agent["id"] == "chat":
@@ -339,6 +340,7 @@ class Agents(unittest.TestCase):
                 self.assertIn("list_reviews", agent["prompt"])
                 self.assertIn("get_feedback", agent["prompt"])
                 self.assertNotIn(review.CONFIRM_MARKER, agent["prompt"])
+                self.assertNotIn(review.CHOICE_MARKER, agent["prompt"])
                 self.assertEqual(self.owner.get(setup + "/chat.zip").status_code, 404)
                 continue
             data = self.owner.get(setup + "/" + agent["id"] + ".zip").raise_for_status().content
@@ -350,10 +352,12 @@ class Agents(unittest.TestCase):
                 skill = files.read("review-setup/client/skills/dibble/SKILL.md").decode()
                 self.assertTrue(skill.startswith("---"))
                 self.assertIn(review.CONFIRM_QUESTION, skill)
+                self.assertIn(review.CHOICE_POLICY, skill)
                 guide = files.read("review-setup/templates/" + agent["file"]).decode()
                 self.assertIn("draft pull request", guide)
                 self.assertEqual(guide.count(review.CONFIRM_MARKER), 1)
                 self.assertIn(review.CONFIRM_RULES, guide)
+                self.assertIn(review.CHOICE_RULES, guide)
                 self.assertIn(guide, agent["prompt"])
                 self.assertEqual(files.read("review-setup/SETUP.md").decode().strip(), agent["prompt"])
                 self.assertIn(URL + "/mcp", agent["prompt"])

@@ -85,9 +85,27 @@ This rule supersedes any earlier instructions to submit or resubmit to Dibble au
 Reading feedback needs no submission confirmation. If the exact revision already has a review, return its private link instead of creating another.
 """
 
+CHOICE_MARKER = "<!-- dibble:interactive -->"
+CHOICE_POLICY = (
+    "Ask the Dibble review question once using your native interactive question tool "
+    "with clickable “Yes” and “No” options when available and permitted. "
+    "Otherwise ask the same question in plain text. "
+    "Wait for an explicit Yes for the tested revision. A default selection, dismissal or timeout never counts as consent."
+)
+CHOICE_RULES = CHOICE_MARKER + f"""
+## How to ask for a Dibble review
+
+{CHOICE_POLICY}
+"""
+
 
 def missing_rules(previous):
-    sections = ((MARKER, BASE_RULES), (PR_MARKER, PR_RULES), (CONFIRM_MARKER, CONFIRM_RULES))
+    sections = (
+        (MARKER, BASE_RULES),
+        (PR_MARKER, PR_RULES),
+        (CONFIRM_MARKER, CONFIRM_RULES),
+        (CHOICE_MARKER, CHOICE_RULES),
+    )
     return "\n".join(block for marker, block in sections if marker not in previous)
 
 

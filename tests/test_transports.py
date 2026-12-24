@@ -24,6 +24,8 @@ class Transports(unittest.IsolatedAsyncioTestCase):
             async with ClientSession(*streams[:2]) as session:
                 init = await session.initialize()
                 self.assertEqual(init.serverInfo.name, "Dibble")
+                self.assertIn("clickable “Yes” and “No”", init.instructions)
+                self.assertIn("plain text", init.instructions)
                 listed = await session.list_tools()
                 self.assertIn("get_feedback", [t.name for t in listed.tools])
                 answer = await session.call_tool("list_projects", {})

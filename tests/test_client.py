@@ -22,8 +22,17 @@ class Client(unittest.TestCase):
         self.assertNotIn(review.MARKER, addition)
         self.assertIn(review.PR_RULES, addition)
         self.assertIn(review.CONFIRM_RULES, addition)
-        self.assertEqual(review.missing_rules(previous + review.CONFIRM_RULES), review.PR_RULES)
+        self.assertEqual(review.missing_rules(previous + review.CONFIRM_RULES + review.CHOICE_RULES), review.PR_RULES)
         self.assertEqual(review.missing_rules(previous + addition), "")
+
+    def test_existing_confirmation_gets_only_the_interactive_question_guidance(self):
+        existing = "\n".join((review.BASE_RULES, review.PR_RULES, review.CONFIRM_RULES))
+        addition = review.missing_rules(existing)
+        self.assertEqual(addition, review.CHOICE_RULES)
+        self.assertIn("clickable “Yes” and “No”", addition)
+        self.assertIn("plain text", addition)
+        self.assertIn("dismissal or timeout never counts as consent", addition)
+        self.assertEqual(review.missing_rules(existing + addition), "")
 
     def test_init_preserves_existing_project_instructions(self):
         with TemporaryDirectory() as tmp:
@@ -123,7 +132,8 @@ class Client(unittest.TestCase):
                 self.assertFalse((root / "AGENTS.md").exists())
                 upgraded = guide.read_text()
                 self.assertTrue(upgraded.startswith(previous))
-                self.assertEqual(upgraded[len(previous):].strip(), review.CONFIRM_RULES.strip())
+                expected = review.CONFIRM_RULES + "\n" + review.CHOICE_RULES
+                self.assertEqual(upgraded[len(previous):].strip(), expected.strip())
                 path = root / ".github/skills/dibble/SKILL.md"
                 self.assertTrue(path.read_text().startswith("---\nname: dibble"))
                 path.write_text("Owner modified instructions")
