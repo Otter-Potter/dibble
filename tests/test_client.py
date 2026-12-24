@@ -15,10 +15,14 @@ from model import connect
 
 
 class Client(unittest.TestCase):
-    def test_upgrade_adds_only_missing_pr_rules(self):
+    def test_upgrade_adds_each_missing_section_once(self):
         previous = "Custom rules\n" + review.MARKER + "\nExisting review process"
         addition = review.missing_rules(previous)
-        self.assertEqual(addition, review.PR_RULES)
+        self.assertIn("Would you like to review this change in Dibble?", review.CONFIRM_RULES)
+        self.assertNotIn(review.MARKER, addition)
+        self.assertIn(review.PR_RULES, addition)
+        self.assertIn(review.CONFIRM_RULES, addition)
+        self.assertEqual(review.missing_rules(previous + review.CONFIRM_RULES), review.PR_RULES)
         self.assertEqual(review.missing_rules(previous + addition), "")
 
     def test_init_preserves_existing_project_instructions(self):
@@ -57,6 +61,8 @@ class Client(unittest.TestCase):
             self.assertTrue(guide.read_text().startswith("Existing instructions"))
             self.assertEqual(guide.read_text().count("dibble:default"), 1)
             self.assertEqual(guide.read_text().count(review.PR_MARKER), 1)
+            self.assertEqual(guide.read_text().count(review.CONFIRM_MARKER), 1)
+            self.assertIn(review.CONFIRM_RULES, guide.read_text())
             self.assertNotIn("private-test-key", guide.read_text())
             self.assertEqual(len(seen), 3)
 
@@ -83,7 +89,11 @@ class Client(unittest.TestCase):
             root = Path(tmp)
             guide = root / ".github/copilot-instructions.md"
             guide.parent.mkdir()
-            guide.write_text("# Existing rules")
+            previous = (
+                "# Existing rules\n<!-- dibble:default -->\nCustom reviews\n"
+                "<!-- dibble:pull-requests -->\nCustom PRs"
+            )
+            guide.write_text(previous)
             with (
                 patch("review.build_opener") as client,
                 patch("review.git", side_effect=lambda *a: str(root) if a[0] == "rev-parse" else ""),
@@ -111,8 +121,9 @@ class Client(unittest.TestCase):
                 review.main()
                 review.main()
                 self.assertFalse((root / "AGENTS.md").exists())
-                self.assertTrue(guide.read_text().startswith("# Existing rules"))
-                self.assertEqual(guide.read_text().count("dibble:default"), 1)
+                upgraded = guide.read_text()
+                self.assertTrue(upgraded.startswith(previous))
+                self.assertEqual(upgraded[len(previous):].strip(), review.CONFIRM_RULES.strip())
                 path = root / ".github/skills/dibble/SKILL.md"
                 self.assertTrue(path.read_text().startswith("---\nname: dibble"))
                 path.write_text("Owner modified instructions")

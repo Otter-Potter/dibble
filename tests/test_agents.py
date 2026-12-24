@@ -14,6 +14,7 @@ from zipfile import ZipFile
 from fastapi.testclient import TestClient
 from test_reviews import PROJ, SETTINGS, URL, WRITE, payload
 
+import review
 from backup import backup
 from desk import COOKIE, create
 from model import digest, now
@@ -200,10 +201,13 @@ class Agents(unittest.TestCase):
 
     def test_mcp_permissions_and_screenshot(self):
         tok = self.authorise()["access_token"]
-        names = [t["name"] for t in self.rpc(tok, "tools/list", {}).json()["result"]["tools"]]
+        tools = self.rpc(tok, "tools/list", {}).json()["result"]["tools"]
+        names = [t["name"] for t in tools]
         self.assertCountEqual(
             names, ["list_projects", "list_reviews", "get_feedback", "get_screenshot", "submit_review"]
         )
+        submit = next(t for t in tools if t["name"] == "submit_review")
+        self.assertIn("explicit user confirmation for this exact revision", submit["description"])
         info = self.tool(tok, "list_projects")
         self.assertFalse(info["isError"], info)
         self.assertFalse(info["structuredContent"]["can_submit"])
@@ -323,10 +327,19 @@ class Agents(unittest.TestCase):
         info = self.owner.get(setup).json()
         self.assertEqual(self.client.get(setup + "/codex.zip").status_code, 401)
         self.assertNotIn(key, str(info))
+        self.assertEqual({agent["id"] for agent in info["agents"]}, set(review.AGENTS))
         for agent in info["agents"]:
+            self.assertIn(review.CONFIRM_QUESTION, agent["prompt"])
             self.assertIn("draft pull request", agent["prompt"])
             self.assertIn("I've reviewed it", agent["prompt"])
-            if not agent["file"]:
+            if agent["id"] == "chat":
+                self.assertFalse(agent["file"])
+                self.assertIn(review.CONFIRM_POLICY, agent["prompt"])
+                self.assertIn("read-only", agent["prompt"].lower())
+                self.assertIn("list_reviews", agent["prompt"])
+                self.assertIn("get_feedback", agent["prompt"])
+                self.assertNotIn(review.CONFIRM_MARKER, agent["prompt"])
+                self.assertEqual(self.owner.get(setup + "/chat.zip").status_code, 404)
                 continue
             data = self.owner.get(setup + "/" + agent["id"] + ".zip").raise_for_status().content
             with ZipFile(io.BytesIO(data)) as files:
@@ -334,11 +347,13 @@ class Agents(unittest.TestCase):
                 self.assertEqual(
                     json.loads(files.read("review-setup/templates/.dibble.json")), {"project": "north"}
                 )
-                self.assertTrue(
-                    files.read("review-setup/client/skills/dibble/SKILL.md").startswith(b"---")
-                )
+                skill = files.read("review-setup/client/skills/dibble/SKILL.md").decode()
+                self.assertTrue(skill.startswith("---"))
+                self.assertIn(review.CONFIRM_QUESTION, skill)
                 guide = files.read("review-setup/templates/" + agent["file"]).decode()
                 self.assertIn("draft pull request", guide)
+                self.assertEqual(guide.count(review.CONFIRM_MARKER), 1)
+                self.assertIn(review.CONFIRM_RULES, guide)
                 self.assertIn(guide, agent["prompt"])
                 self.assertEqual(files.read("review-setup/SETUP.md").decode().strip(), agent["prompt"])
                 self.assertIn(URL + "/mcp", agent["prompt"])
