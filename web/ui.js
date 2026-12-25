@@ -368,7 +368,7 @@ function render() {
       <section id="work"><div class="intro">
       <div class="row"><div class="meta"><button class="plain" data-do="buildInfo">${icon("git-commit-horizontal", 15)} ${build.revision.slice(0, 8)}</button><span>·</span>${dateLabel(build.created)}</div>
         <div class="step">${btn("previous", "chevron-left", "", "plain", "Previous feature")}<button class="plain" data-do="drawer" aria-label="Choose feature">${build.features.findIndex((f) => f.id === feature.id) + 1} of ${build.features.length}</button>${btn("next", "chevron-right", "", "plain", "Next feature")}</div>
-      </div><h1>${attr(feature.title)}</h1>${feature.summary ? `<p>${attr(feature.summary)}</p>` : ""}
+      </div><h1 tabindex="-1">${attr(feature.title)}</h1>${feature.summary ? `<p>${attr(feature.summary)}</p>` : ""}
       </div><div id="canvas"></div></section>
       <aside id="rail"></aside>
       <div class="mobileDock">${mobileActions()}</div>
@@ -423,6 +423,7 @@ actions.logout = async () => {
 async function sync() {
   const wasClosed = closed();
   const [fresh, data] = await Promise.all([api("builds/" + build.id), api("projects")]);
+  if (build?.id !== fresh.id) return;
   build = fresh;
   catalog = data;
   project = catalog.projects.find((p) => p.slug === build.project);

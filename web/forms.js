@@ -128,6 +128,7 @@ actions.newBuild = () => {
 };
 actions.decide = (el) => {
   if (closed()) return actions.buildInfo();
+  $("#notice").classList.remove("show");
   const val = el.dataset.value;
   const options = {
     approved: "Approve",
@@ -155,6 +156,7 @@ actions.decide = (el) => {
     return;
   }
   const fid = feature.id;
+  const {id, revision} = build;
   const open = feature.comments.filter((c) => !c.resolved).length;
   form(
     val === "changes" ? options[val] : options[val] + " feature",
@@ -162,17 +164,38 @@ actions.decide = (el) => {
    <p>${attr(build.version)} · ${build.revision.slice(0, 8)} · ${open} open comment${open === 1 ? "" : "s"}</p>
    <label>Decision note <textarea name="message" maxlength="6000" rows="4" placeholder="${val === "approved" ? "Optional note" : "What should change?"}"></textarea></label>`,
     options[val],
-    async (data) => {
-      await api("features/" + fid + "/decision", { ...data, status: val, revision: build.revision });
+    async (data, fields) => {
+      await api("features/" + fid + "/decision", { ...data, status: val, revision });
+      if (build?.id !== id) return;
       await sync();
+      // The reviewer may have left the decision panel while the save was in flight.
+      if (!fields.isConnected || feature?.id !== fid) return;
       actions.close();
       actions.doneFeedback();
-      notify(lab[val] + " · Saved");
+      if (closed() || feature.status !== val || !decided(feature)) return notify(lab[val] + " · Saved");
+      return advanceReview();
     },
     val === "approved" ? "accept" : val === "rejected" ? "reject" : "primary",
     "replace",
   );
 };
+function advanceReview() {
+  const {features} = build;
+  const pending = features.filter(f => !decided(f));
+  if (pending.length) {
+    // Wrap to the first unfinished feature if the reviewer started partway through.
+    const index = features.indexOf(feature);
+    const next = features.find((f, i) => i > index && !decided(f)) || pending[0];
+    choose(next);
+    $(".intro h1").focus({preventScroll: true});
+    $(".feat.selected").scrollIntoView({block: "nearest"});
+    notify(`Decision saved · ${features.length - pending.length} of ${features.length} reviewed`);
+    return;
+  }
+  // Both panels only preview the handoff. Sending or merging needs a separate click.
+  $("header .share").focus({preventScroll: true});
+  return readyForDeployment(project, build) ? actions.deployment() : actions.handoff();
+}
 function reopenReviewButton(classes) {
   if (!build.submitted || build.merged || build.archived || build.released) return "";
   return btn("reopen", "rotate-ccw", "Reopen review", classes);

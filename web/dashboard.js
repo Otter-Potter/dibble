@@ -5,7 +5,7 @@ function pendingReviews(p) {
 }
 
 function readyLabel(p, b) {
-  return p.deployWorkflow && b.status === "approved" ? "Ready to deploy" : "Ready to share";
+  return readyForDeployment(p, b) ? "Ready to deploy" : "Ready to share";
 }
 
 function queueCount(projects = catalog.projects) {

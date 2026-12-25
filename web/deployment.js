@@ -1,18 +1,21 @@
 "use strict";
 
+function readyForDeployment(p, b) {
+  return p.deployWorkflow && b.status === "approved" && !b.merged && !b.released && !b.archived;
+}
+
 function reviewAction(ready) {
   if (build.merged && !catalog.cloud)
     return btn("deployment", "rocket", "Deployment status", "outline share", "Deployment status");
-  const enabled = project.deployWorkflow && !build.merged && !build.released && !build.archived;
   // Previously shared approvals can still be deployed after a project opts in.
-  if (enabled && (ready || build.submitted) && build.status === "approved")
+  if ((ready || build.submitted) && readyForDeployment(project, build))
     return btn("deployment", "rocket", "Approve & deploy", "accept share", "Approve & deploy");
   if (build.submitted === "agent")
     return btn("receipt", "check", "Shared", "outline share", "View sharing receipt");
   if (closed())
     return btn("buildInfo", "history", "History", "outline share", "Review history");
   if (!ready) return "";
-  const label = enabled ? "Share feedback" : "Share review";
+  const label = project.deployWorkflow ? "Share feedback" : "Share review";
   return btn("handoff", "send", label, "accept share", label);
 }
 
