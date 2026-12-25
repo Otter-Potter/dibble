@@ -64,7 +64,9 @@ Choose a project from the dashboard or project menu to open its newest outstandi
 
 **All projects** shows the total number of outstanding reviews and takes you back to the dashboard. The dashboard queue covers all projects. Inside a project, **Review queue** counts only that project's reviews. Empty queues have no badge. A review stays in the queue until you share it with an agent, submit it to a private PR, merge it in Dibble or record a release. Archived builds stay out of the queue.
 
-The dashed circle marks a feature that still needs a decision. Selecting a queue entry jumps to the first of those features. Approving, requesting changes and rejecting each count as a decision. After the last decision, choose **Share review** or **Share feedback**. For a fully approved review with deployment enabled, choose **Approve & deploy**. Opening a panel, cancelling or getting an error keeps the review in the queue. A confirmed share or merge removes it from both counts automatically.
+The dashed circle marks a feature that still needs a decision. After you approve, request changes or reject a feature, Dibble opens the next undecided feature in that review. It loops back to any you skipped. Reopening a feature keeps you on it.
+
+After the last decision, Dibble opens **Share review**. If every feature is approved and deployment is enabled, it opens **Approve & deploy** instead. You can still choose **Share feedback instead**. Nothing is sent or merged until you confirm. Closing the panel keeps the review in the queue. A confirmed share or merge removes it from both counts automatically.
 
 For projects with **Approve & deploy** enabled, Dibble also checks GitHub for completed reviews that predate tracking or were merged elsewhere. The read-only check looks at the 30 most recently updated PRs merged into `main` from the same repository. It matches the reviewed head and the last 100 commits on that PR by full SHA. Only revisions decided by the merge time qualify. Matches appear in history without creating a sharing receipt or recording a release. Unconfirmed reviews stay in the queue.
 

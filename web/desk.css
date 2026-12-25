@@ -2019,10 +2019,8 @@ body.sign {
   flex-direction: column;
 }
 #panel.rail-panel + #rail { display: none; }
-.rail-panel > * { flex: none; }
+.rail-panel > * { flex: none; width: 100%; }
 #panel.rail-panel #fields {
-  flex: none;
-  width: 100%;
   margin-top: auto;
 }
 #panel.rail-panel .foot {

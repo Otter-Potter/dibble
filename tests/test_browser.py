@@ -169,13 +169,12 @@ class Browser(unittest.TestCase):
     def test_merge_only_clears_queue_after_confirmation(self):
         with sqlite3.connect(self.http.app.state.database) as db:
             db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
-        for fid in (1, 2):
-            self.http.post(f"/desk/features/{fid}/decision", headers={"X-Review": "1"},
-                           json={"status": "approved", "revision": "e"*40}).raise_for_status()
         p = self.page(1440)
+        requests = []
         info = dict(repo="example/demo", number=1, snapshot="s", sha="a"*40, revision="e"*40, workflow="check.yml")
 
         def merge(route):
+            requests.append(route.request.method)
             if route.request.method == "POST":
                 with sqlite3.connect(self.http.app.state.database) as db:
                     db.execute("INSERT INTO deployment_merges VALUES (1,'example/demo','check.yml',1,?,?)",
@@ -183,6 +182,13 @@ class Browser(unittest.TestCase):
             route.fulfill(json=info)
 
         p.route("**/desk/builds/1/deployment", merge)
+        for title in ("A feature", "A second feature"):
+            p.get_by_role("heading", name=title, exact=True).wait_for()
+            p.locator(".decision [data-value=approved]").click()
+            p.locator("#fields button[type=submit]").click()
+        p.locator("#confirm-merge").wait_for()
+        self.assertEqual(requests, ["GET"])
+        p.keyboard.press("Escape")
         p.locator("#side [data-do=inbox]").click()
         p.locator("#panel a.choice").get_by_text("Ready to deploy").wait_for()
         p.keyboard.press("Escape")
@@ -340,7 +346,9 @@ class Browser(unittest.TestCase):
         p.locator(".mobileDock [data-do=decide]").tap()
         p.locator("#panel [data-value=changes]").tap()
         p.locator("#fields button[type=submit]").tap()
-        p.locator(".decision .changes").wait_for(state="attached")
+        p.get_by_role("heading", name="A second feature").wait_for()
+        self.assertTrue(p.url.endswith("?build=1&feature=2"))
+        self.assertTrue(p.locator(".mobileDock [data-do=decide]").is_visible())
         p.close()
         p = self.page(1440)
         self.assertIn("Raise the button", p.locator(".note").inner_text())
@@ -689,17 +697,20 @@ class Browser(unittest.TestCase):
         p.locator("#comment").fill("Keep this draft")
 
         self.connect_agent()
-        other = self.page(1440, ".intro h1", "?build=1&feature=2")
-        other.locator(".decision [data-value=approved]").click()
-        other.locator("#fields button[type=submit]").click()
-        other.locator("#panel").wait_for(state="hidden")
+        with sqlite3.connect(self.http.app.state.database) as db:
+            db.execute("INSERT INTO deployment_settings VALUES ('demo','example/demo','check.yml')")
+        other = self.page(390, ".intro h1", "?build=1&feature=2")
+        other.locator(".mobileDock [data-do=decide]").tap()
+        other.locator("#panel [data-value=approved]").tap()
+        other.locator("#fields button[type=submit]").tap()
+        # The first feature needs changes, so even with deployment enabled this is a share.
+        other.get_by_role("button", name="Share with Codex").wait_for()
         queue.click()
         choice.get_by_text("Ready to share").wait_for()
         self.assertEqual(p.locator("#side .queue-count").all_inner_texts(), ["1", "1"])
         p.keyboard.press("Escape")
         self.assertEqual(p.locator("#comment").input_value(), "Keep this draft")
 
-        other.get_by_role("button", name="Share review").click()
         other.get_by_role("button", name="Share with Codex").click()
         other.locator(".receipt").wait_for()
         queue.click()
@@ -844,22 +855,48 @@ class Browser(unittest.TestCase):
             self.assertEqual(p.locator("#comment").input_value(), "Keep this draft")
         self.assertFalse(self.errors)
 
+    def test_decisions_skip_reviewed_features_and_wrap_after_a_successful_save(self):
+        headers = {"X-Review": "1"}
+        revision = "b"*40
+        self.http.post("/desk/builds", headers=headers, json=dict(
+            project="demo", title="Pages", version="v2", revision=revision,
+            features=[dict(title=name, summary="Check layout")
+                      for name in ("Home", "Search", "Account", "Help")])).raise_for_status()
+        self.http.post("/desk/features/5/decision", headers=headers,
+                       json=dict(status="approved", revision=revision)).raise_for_status()
+        p = self.page(1440, ".intro h1", "?build=2&feature=4")
+        p.locator(".decision [data-value=rejected]").click()
+        submit = p.locator("#fields button[type=submit]")
+        submit.click()
+        p.locator("#fields").get_by_text("Leave a note or a pin", exact=False).wait_for()
+        self.assertEqual(p.locator(".intro h1").inner_text(), "Search")
+        p.locator("#fields textarea").fill("Fix the filters")
+        submit.click()
+        p.get_by_role("heading", name="Help", exact=True).wait_for()
+        p.locator(".decision [data-value=approved]").click()
+        submit.click()
+        p.get_by_role("heading", name="Home", exact=True).wait_for()
+        self.assertFalse(p.locator("header .share").is_visible())
+        self.assertFalse(self.errors)
+
     def test_share_requires_a_decision_for_every_feature(self):
         p = self.page(1440)
         share = p.get_by_role("button", name="Share review", exact=True)
 
-        def decide(status):
+        def decide(status, *, complete=True):
             p.locator(f".decision [data-value={status}]").click()
             p.locator("#fields textarea").fill("Review decision")
             p.locator("#fields button[type=submit]").click()
-            p.locator("#panel").wait_for(state="hidden")
+            if complete:
+                p.locator(f".share-summary .{status}").first.wait_for()
+                p.keyboard.press("Escape")
 
         self.assertFalse(share.is_visible())
-        decide("changes")
+        decide("changes", complete=False)
+        p.get_by_role("heading", name="A second feature").wait_for()
         self.assertFalse(share.is_visible())
         queue = p.locator("#side [data-do=inbox]")
         self.assertEqual(queue.locator(".count").inner_text(), "1")
-        p.locator("[data-do=next]").click()
         decide("changes")
         self.assertEqual(p.locator("#side .queue-count").all_inner_texts(), ["1", "1"])
         self.assertTrue(share.is_enabled())
@@ -882,6 +919,7 @@ class Browser(unittest.TestCase):
         p.locator("#panel [data-value=pending]").tap()
         p.locator("#fields button[type=submit]").tap()
         p.locator("#panel").wait_for(state="hidden")
+        self.assertEqual(p.locator(".intro h1").inner_text(), "A second feature")
         self.assertFalse(share.is_visible())
         self.assertFalse(self.errors)
 
